@@ -896,7 +896,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     }
 
 /**
- * The caller leaves the team: their membership and squad memberships here end, history stays, the account still signs in. The last owner must hand over first: 409 last_owner.
+ * The caller leaves the team: their membership and squad memberships here end, history stays, the account still signs in. The last owner who can sign in must hand over first, and nobody leaves a team none of whose owners can sign in until admin-invite recovers it: 409 last_owner. Leaving while an owner removes the caller is 204 too.
  */
 export const leaveTeam = (
     tid: string,
