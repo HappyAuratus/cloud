@@ -247,6 +247,104 @@ func TestOwnerLinkLetsAMemberTakeOver(t *testing.T) {
 	}
 }
 
+// A disabled or deleted owner cannot manage the team, so it does not count: after admin-invite
+// recovery the new owner is the only one who can, and may neither leave nor step down until another
+// active owner exists. The disabled owner can still be demoted or removed (self-serve teams D3).
+func TestRecoveredOwnerKeepsTheTeamManaged(t *testing.T) {
+	f := newSquadFixture(t)
+	gone := f.outsider(t, "gone")
+	team, e := f.store.CreateTeam(f.ctx, gone, "团队", "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	heir, other := f.outsider(t, "heir"), f.outsider(t, "other")
+	for _, u := range []string{heir, other} {
+		if _, e := f.db.Exec(f.ctx, `INSERT INTO memberships (tenant_id, user_id, role) VALUES ($1, $2, 'member')`, team.ID, u); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if _, e := f.db.Exec(f.ctx, `UPDATE users SET status = 'disabled' WHERE id = $1`, gone); e != nil {
+		t.Fatal(e)
+	}
+	token, e := f.store.CreateOwnerInvite(f.ctx, team.ID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e := f.store.AcceptInvite(f.ctx, token, heir); e != nil || f.member(t, team.ID, heir) != store.RoleOwner {
+		t.Fatalf("take over = %v", e)
+	}
+	if e := f.store.RemoveMember(f.ctx, team.ID, heir); !errors.Is(e, store.ErrLastOwner) {
+		t.Fatalf("recovered owner leaves = %v", e)
+	}
+	if e := f.store.SetMemberRole(f.ctx, team.ID, heir, store.RoleMember); !errors.Is(e, store.ErrLastOwner) {
+		t.Fatalf("recovered owner steps down = %v", e)
+	}
+	// A soft-deleted owner does not count either.
+	if _, e := f.db.Exec(f.ctx, `UPDATE users SET status = 'active', deleted_at = now() WHERE id = $1`, gone); e != nil {
+		t.Fatal(e)
+	}
+	if e := f.store.RemoveMember(f.ctx, team.ID, heir); !errors.Is(e, store.ErrLastOwner) {
+		t.Fatalf("recovered owner leaves beside a deleted owner = %v", e)
+	}
+	if e := f.store.SetMemberRole(f.ctx, team.ID, gone, store.RoleMember); e != nil {
+		t.Fatalf("demote the deleted owner = %v", e)
+	}
+	if e := f.store.RemoveMember(f.ctx, team.ID, gone); e != nil {
+		t.Fatalf("remove the deleted owner = %v", e)
+	}
+	// Once another active owner exists, the recovered owner may leave.
+	if e := f.store.SetMemberRole(f.ctx, team.ID, other, store.RoleOwner); e != nil {
+		t.Fatal(e)
+	}
+	if e := f.store.RemoveMember(f.ctx, team.ID, heir); e != nil || f.member(t, team.ID, heir) != "" {
+		t.Fatalf("leave with another owner = %v", e)
+	}
+}
+
+// Startup acts as the preset account while it is still in the demo team, and otherwise as another
+// active member, owners first (self-serve teams D6).
+func TestDemoBootstrapMemberOutlivesTheFirstPreset(t *testing.T) {
+	f := newSquadFixture(t)
+	preset := store.Preset{Users: []store.PresetUser{
+		{Email: "p@demo.test", DisplayName: "P", Role: store.RoleOwner},
+		{Email: "q@demo.test", DisplayName: "Q", Role: store.RoleMember},
+		{Email: "r@demo.test", DisplayName: "R", Role: store.RoleMember},
+	}}
+	if e := f.store.SeedUsers(f.ctx, preset); e != nil {
+		t.Fatal(e)
+	}
+	id := func(email string) string {
+		u, e := f.store.UserByEmail(f.ctx, email)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return u.ID
+	}
+	p, r := id("p@demo.test"), id("r@demo.test")
+	demo := tenantOf(t, f, p)
+	if u, e := f.store.DemoBootstrapMember(f.ctx, "p@demo.test"); e != nil || u.ID != p {
+		t.Fatalf("bootstrap = %+v %v", u, e)
+	}
+	if e := f.store.SetMemberRole(f.ctx, demo, r, store.RoleOwner); e != nil {
+		t.Fatal(e)
+	}
+	if e := f.store.RemoveMember(f.ctx, demo, p); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := f.store.DemoMemberByEmail(f.ctx, "p@demo.test"); !errors.Is(e, store.ErrNotFound) {
+		t.Fatalf("left preset still a demo member: %v", e)
+	}
+	if u, e := f.store.DemoBootstrapMember(f.ctx, "p@demo.test"); e != nil || u.ID != r {
+		t.Fatalf("bootstrap after the first preset left = %+v %v, want the remaining owner", u, e)
+	}
+	if _, e := f.db.Exec(f.ctx, `UPDATE tenants SET status = 'suspended' WHERE id = $1`, demo); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := f.store.DemoBootstrapMember(f.ctx, "p@demo.test"); !errors.Is(e, store.ErrNotFound) {
+		t.Fatalf("suspended demo team = %v", e)
+	}
+}
+
 // The startup preset seats an account only when it first creates it, in the demo team found by its
 // flag: leaving and role changes survive restarts, and a renamed demo team or a team with its old
 // name does not mislead it (self-serve teams D3, D7).

@@ -1,7 +1,6 @@
 package server
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -65,10 +64,8 @@ func teamName(w http.ResponseWriter, r *http.Request) (string, bool) {
 	var in struct {
 		Name string `json:"name"`
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
-	dec.DisallowUnknownFields()
-	if e := dec.Decode(&in); e != nil {
-		fault(w, http.StatusBadRequest, "invalid_json")
+	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
+	if !decodeStrict(w, r, &in) {
 		return "", false
 	}
 	name, e := store.NormalizeTeamName(in.Name)
@@ -90,10 +87,8 @@ func (h *handler) setMemberRole(w http.ResponseWriter, r *http.Request, a access
 	var in struct {
 		Role string `json:"role"`
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
-	dec.DisallowUnknownFields()
-	if e := dec.Decode(&in); e != nil {
-		fault(w, http.StatusBadRequest, "invalid_json")
+	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
+	if !decodeStrict(w, r, &in) {
 		return
 	}
 	if in.Role != store.RoleOwner && in.Role != store.RoleMember {

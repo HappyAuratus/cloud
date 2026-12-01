@@ -195,6 +195,35 @@ func (s *Store) DemoMemberByEmail(ctx context.Context, email string) (User, erro
 	return u, nil
 }
 
+// DemoBootstrapMember picks the account the startup bootstrap acts as inside the active demo team:
+// the preset account with this email while it is still an active member, otherwise an active owner,
+// otherwise any active member. Presets seed a member only once (self-serve teams D6), so the first
+// preset owner may have handed the team over and left; startup must not depend on that account.
+// ErrNotFound when the demo team is missing, suspended, or has no active member.
+func (s *Store) DemoBootstrapMember(ctx context.Context, email string) (User, error) {
+	email, e := NormalizeEmail(email)
+	if e != nil {
+		return User{}, e
+	}
+	var u User
+	e = s.pool.QueryRow(ctx, `
+		SELECT u.id, u.display_name, u.status, u.version, u.created_at, u.deleted_at
+		FROM users u
+		JOIN memberships m ON m.user_id = u.id
+		JOIN tenants t ON t.id = m.tenant_id
+		WHERE t.demo AND t.status = 'active' AND u.status = 'active' AND u.deleted_at IS NULL
+		ORDER BY (u.source = $1 AND u.subject = $2) DESC, m.role = 'owner' DESC, u.created_at, u.id
+		LIMIT 1`, EmailSource, email).
+		Scan(&u.ID, &u.DisplayName, &u.Status, &u.Version, &u.CreatedAt, &u.DeletedAt)
+	if errors.Is(e, pgx.ErrNoRows) {
+		return User{}, ErrNotFound
+	}
+	if e != nil {
+		return User{}, fmt.Errorf("look up demo bootstrap member: %w", e)
+	}
+	return u, nil
+}
+
 // UserByEmail resolves an active email account. It never creates one: an address nobody presetted
 // or invited has no account, which is exactly what login must reject. Membership is not required:
 // a member removed from every workspace still signs in and is told to ask for an invitation, as

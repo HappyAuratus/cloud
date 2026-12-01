@@ -111,54 +111,59 @@ func (s *Store) RenameTenant(ctx context.Context, tenant, name string) error {
 }
 
 // lockOwners locks the team's owner rows and the target's row, in a fixed order, so two owners
-// changing each other cannot both succeed; other members' rows stay free. It returns the number of
-// owners and the target's role, or ErrNotFound when the target is not a member.
-func lockOwners(ctx context.Context, tx pgx.Tx, tenant, user string) (owners int, role string, e error) {
+// changing each other cannot both succeed; other members' rows stay free. It returns how many owners
+// can still sign in (an owner whose account is disabled or deleted cannot manage the team, so it does
+// not count), and the target's role and whether it is such an active owner. A target that is not a
+// member is ErrNotFound.
+func lockOwners(ctx context.Context, tx pgx.Tx, tenant, user string) (owners int, role string, activeOwner bool, e error) {
 	rows, e := tx.Query(ctx, `
-		SELECT user_id::text, role FROM memberships
-		WHERE tenant_id = $1 AND (role = 'owner' OR user_id::text = $2)
-		ORDER BY user_id FOR UPDATE`, tenant, user)
+		SELECT m.user_id::text, m.role, u.status = 'active' AND u.deleted_at IS NULL
+		FROM memberships m JOIN users u ON u.id = m.user_id
+		WHERE m.tenant_id = $1 AND (m.role = 'owner' OR m.user_id::text = $2)
+		ORDER BY m.user_id FOR UPDATE OF m`, tenant, user)
 	if e != nil {
-		return 0, "", fmt.Errorf("lock memberships: %w", e)
+		return 0, "", false, fmt.Errorf("lock memberships: %w", e)
 	}
 	defer rows.Close()
 	found := false
 	for rows.Next() {
 		var id, r string
-		if e := rows.Scan(&id, &r); e != nil {
-			return 0, "", fmt.Errorf("lock memberships: %w", e)
+		var active bool
+		if e := rows.Scan(&id, &r, &active); e != nil {
+			return 0, "", false, fmt.Errorf("lock memberships: %w", e)
 		}
-		if r == RoleOwner {
+		if r == RoleOwner && active {
 			owners++
 		}
 		if id == user {
-			found, role = true, r
+			found, role, activeOwner = true, r, r == RoleOwner && active
 		}
 	}
 	if e := rows.Err(); e != nil {
-		return 0, "", fmt.Errorf("lock memberships: %w", e)
+		return 0, "", false, fmt.Errorf("lock memberships: %w", e)
 	}
 	if !found {
-		return 0, "", ErrNotFound
+		return 0, "", false, ErrNotFound
 	}
-	return owners, role, nil
+	return owners, role, activeOwner, nil
 }
 
-// SetMemberRole makes a member an owner or an owner a member. Demoting the team's last owner is
-// ErrLastOwner, so a team always keeps one (self-serve teams D3). Unknown members are ErrNotFound.
+// SetMemberRole makes a member an owner or an owner a member. Demoting the team's last owner who can
+// still sign in is ErrLastOwner, so a team always keeps one (self-serve teams D3). Unknown members
+// are ErrNotFound.
 func (s *Store) SetMemberRole(ctx context.Context, tenant, user, role string) error {
 	if role != RoleOwner && role != RoleMember {
 		return fmt.Errorf("role %q is not %s or %s", role, RoleOwner, RoleMember)
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		owners, current, e := lockOwners(ctx, tx, tenant, user)
+		owners, current, active, e := lockOwners(ctx, tx, tenant, user)
 		if e != nil {
 			return e
 		}
 		if current == role {
 			return nil
 		}
-		if current == RoleOwner && owners == 1 {
+		if active && owners == 1 {
 			return ErrLastOwner
 		}
 		if _, e := tx.Exec(ctx, `

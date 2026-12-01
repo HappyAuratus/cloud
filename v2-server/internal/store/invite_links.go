@@ -288,11 +288,16 @@ func (s *Store) AcceptInvite(ctx context.Context, token, user string) (string, e
 			return fmt.Errorf("use invite: %w", e)
 		}
 		if role != "" {
-			if _, e := tx.Exec(ctx, `
-				UPDATE memberships SET role = 'owner' WHERE tenant_id = $1 AND user_id = $2`, r.tenant, user); e != nil {
+			tag, e := tx.Exec(ctx, `
+				UPDATE memberships SET role = 'owner' WHERE tenant_id = $1 AND user_id = $2`, r.tenant, user)
+			if e != nil {
 				return fmt.Errorf("take over workspace: %w", e)
 			}
-			return nil
+			if tag.RowsAffected() == 1 {
+				return nil
+			}
+			// The membership ended concurrently. The owner link still admits this user below, so
+			// using the link and becoming its owner commit together.
 		}
 		if _, e := tx.Exec(ctx, `
 			INSERT INTO memberships (tenant_id, user_id, role) VALUES ($1, $2, $3)`, r.tenant, user, r.role); e != nil {
@@ -321,11 +326,11 @@ func (s *Store) AcceptInvite(ctx context.Context, token, user string) (string, e
 // sign in. The last owner cannot be removed. Unknown members are ErrNotFound.
 func (s *Store) RemoveMember(ctx context.Context, tenant, user string) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		owners, role, e := lockOwners(ctx, tx, tenant, user)
+		owners, _, active, e := lockOwners(ctx, tx, tenant, user)
 		if e != nil {
 			return e
 		}
-		if role == RoleOwner && owners == 1 {
+		if active && owners == 1 {
 			return ErrLastOwner
 		}
 		if _, e := tx.Exec(ctx, `DELETE FROM memberships WHERE tenant_id = $1 AND user_id = $2`, tenant, user); e != nil {

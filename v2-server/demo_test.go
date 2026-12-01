@@ -131,6 +131,26 @@ func TestPrepareDemoKeepsOneRealProjectAcrossRestarts(t *testing.T) {
 	if err := inspect.QueryRow(ctx, "SELECT count(*) FROM sessions").Scan(&sessions); err != nil || sessions != 0 {
 		t.Fatalf("bootstrap retained a login token: %d %v", sessions, err)
 	}
+	// Presets seat an account only once, so the first preset owner can hand the team over and leave;
+	// startup then acts as another active member of the demo team instead of failing.
+	preset.Users = append(preset.Users, store.PresetUser{Email: "next@demo.test", DisplayName: "接任者", Role: store.RoleMember})
+	if err := db.SeedUsers(ctx, preset); err != nil {
+		t.Fatal(err)
+	}
+	next, err := db.UserByEmail(ctx, "next@demo.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetMemberRole(ctx, scope.TenantID, next.ID, store.RoleOwner); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RemoveMember(ctx, scope.TenantID, scope.UserID); err != nil {
+		t.Fatal(err)
+	}
+	handedOver, third, err := prepareDemo(ctx, db, repositories, preset.Users[0].Email)
+	if err != nil || handedOver.TenantID != scope.TenantID || handedOver.UserID != next.ID || third.RepositoryURL != "fixture://demo" {
+		t.Fatalf("restart after the first preset owner left: %+v %+v %v", handedOver, third, err)
+	}
 	if _, err := inspect.Exec(ctx, "UPDATE tenants SET status='suspended' WHERE id=$1", scope.TenantID); err != nil {
 		t.Fatal(err)
 	}

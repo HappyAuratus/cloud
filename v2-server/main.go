@@ -515,11 +515,12 @@ func lockDirectory(root string) (*os.File, error) {
 }
 
 // prepareDemo seeds the same real project used by browser selectors and the fixture command.
-// Its temporary session only acts for one preset account; no token reaches a page.
+// Its temporary session acts for one demo-team account, preferably the preset with this email;
+// no token reaches a page.
 func prepareDemo(ctx context.Context, db *store.Store, projects *projectrepos.Service, email string) (execution.Scope, store.Project, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	user, e := db.DemoMemberByEmail(ctx, email)
+	user, e := db.DemoBootstrapMember(ctx, email)
 	if e != nil {
 		return execution.Scope{}, store.Project{}, e
 	}
