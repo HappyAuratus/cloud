@@ -136,10 +136,69 @@ export interface InvitePreview {
   squad: InviteSquad | null;
   role: InvitePreviewRole;
   alreadyMember: boolean;
+  /** The visitor is a member but not an owner and this is a usable owner link: accepting it makes them an owner. */
+  canTakeOver: boolean;
 }
 
 export interface AcceptedInvite {
   tenantId: string;
+}
+
+export interface TeamNameInput {
+  /**
+     * @minLength 1
+     * @maxLength 64
+     */
+  name: string;
+}
+
+export type TeamRole = typeof TeamRole[keyof typeof TeamRole];
+
+
+export const TeamRole = {
+  owner: 'owner',
+  member: 'member',
+} as const;
+
+export interface Team {
+  id: string;
+  name: string;
+  status: string;
+  role: TeamRole;
+}
+
+export interface CreatedTeam {
+  tenant: Team;
+}
+
+export interface RenamedTeam {
+  id: string;
+  name: string;
+}
+
+export type MemberRoleInputRole = typeof MemberRoleInputRole[keyof typeof MemberRoleInputRole];
+
+
+export const MemberRoleInputRole = {
+  owner: 'owner',
+  member: 'member',
+} as const;
+
+export interface MemberRoleInput {
+  role: MemberRoleInputRole;
+}
+
+export type MemberRoleRole = typeof MemberRoleRole[keyof typeof MemberRoleRole];
+
+
+export const MemberRoleRole = {
+  owner: 'owner',
+  member: 'member',
+} as const;
+
+export interface MemberRole {
+  userId: string;
+  role: MemberRoleRole;
 }
 
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
@@ -286,6 +345,73 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getRemoveMemberMutationOptions(options), queryClient);
+    }
+
+/**
+ * Owner makes a member an owner or an owner a member. Demoting the last owner is 409 last_owner; 404 member_not_found; 400 invalid_role.
+ */
+export const setMemberRole = (
+    tid: string,
+    uid: string,
+    memberRoleInput: BodyType<MemberRoleInput>,
+ options?: SecondParameter<typeof customInstance>,signal?: AbortSignal
+) => {
+
+
+      return customInstance<MemberRole>(
+      {url: `/api/v2/tenants/${tid}/members/${uid}`, method: 'PATCH',
+      headers: {'Content-Type': 'application/json', },
+      data: memberRoleInput, signal
+    },
+      options);
+    }
+
+
+
+
+export const getSetMemberRoleMutationKey = () => ['setMemberRole'] as const;
+
+export const getSetMemberRoleMutationOptions = <TError = ErrorType<MemberError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setMemberRole>>, TError,SetMemberRoleMutationVariables, TContext>, request?: SecondParameter<typeof customInstance>}
+): UseMutationOptions<Awaited<ReturnType<typeof setMemberRole>>, TError,SetMemberRoleMutationVariables, TContext> => {
+
+const mutationKey = getSetMemberRoleMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setMemberRole>>, SetMemberRoleMutationVariables> = (props) => {
+          const {tid,uid,data} = props ?? {};
+
+          return  setMemberRole(tid,uid,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SetMemberRoleMutationResult = NonNullable<Awaited<ReturnType<typeof setMemberRole>>>
+    export type SetMemberRoleMutationBody = BodyType<MemberRoleInput>
+    export type SetMemberRoleMutationError = ErrorType<MemberError>
+    export type SetMemberRoleMutationVariables = {tid: string;uid: string;data: BodyType<MemberRoleInput>}
+
+    export const useSetMemberRole = <TError = ErrorType<MemberError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setMemberRole>>, TError,SetMemberRoleMutationVariables, TContext>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof setMemberRole>>,
+        TError,
+        SetMemberRoleMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSetMemberRoleMutationOptions(options), queryClient);
     }
 
 /**
@@ -636,4 +762,198 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getAcceptInviteMutationOptions(options), queryClient);
+    }
+
+/**
+ * Any signed-in user creates a team and becomes its owner, with the default space and bundled Agents; starter skills are handed out once per account. Needs no membership. Names may repeat. 403 self_serve_teams_disabled when V2_SELF_SERVE_TEAMS=false, 400 invalid_name, 409 idempotency_conflict when the Idempotency-Key was used for another name.
+ */
+export const createTeam = (
+    teamNameInput: BodyType<TeamNameInput>,
+ options?: SecondParameter<typeof customInstance>,signal?: AbortSignal
+) => {
+
+
+      return customInstance<CreatedTeam>(
+      {url: `/api/v2/tenants`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: teamNameInput, signal
+    },
+      options);
+    }
+
+
+
+
+export const getCreateTeamMutationKey = () => ['createTeam'] as const;
+
+export const getCreateTeamMutationOptions = <TError = ErrorType<MemberError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createTeam>>, TError,CreateTeamMutationVariables, TContext>, request?: SecondParameter<typeof customInstance>}
+): UseMutationOptions<Awaited<ReturnType<typeof createTeam>>, TError,CreateTeamMutationVariables, TContext> => {
+
+const mutationKey = getCreateTeamMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createTeam>>, CreateTeamMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  createTeam(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateTeamMutationResult = NonNullable<Awaited<ReturnType<typeof createTeam>>>
+    export type CreateTeamMutationBody = BodyType<TeamNameInput>
+    export type CreateTeamMutationError = ErrorType<MemberError>
+    export type CreateTeamMutationVariables = {data: BodyType<TeamNameInput>}
+
+    export const useCreateTeam = <TError = ErrorType<MemberError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createTeam>>, TError,CreateTeamMutationVariables, TContext>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createTeam>>,
+        TError,
+        CreateTeamMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateTeamMutationOptions(options), queryClient);
+    }
+
+/**
+ * Owner renames the team; names are display only. 400 invalid_name.
+ */
+export const renameTeam = (
+    tid: string,
+    teamNameInput: BodyType<TeamNameInput>,
+ options?: SecondParameter<typeof customInstance>,signal?: AbortSignal
+) => {
+
+
+      return customInstance<RenamedTeam>(
+      {url: `/api/v2/tenants/${tid}`, method: 'PATCH',
+      headers: {'Content-Type': 'application/json', },
+      data: teamNameInput, signal
+    },
+      options);
+    }
+
+
+
+
+export const getRenameTeamMutationKey = () => ['renameTeam'] as const;
+
+export const getRenameTeamMutationOptions = <TError = ErrorType<MemberError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof renameTeam>>, TError,RenameTeamMutationVariables, TContext>, request?: SecondParameter<typeof customInstance>}
+): UseMutationOptions<Awaited<ReturnType<typeof renameTeam>>, TError,RenameTeamMutationVariables, TContext> => {
+
+const mutationKey = getRenameTeamMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof renameTeam>>, RenameTeamMutationVariables> = (props) => {
+          const {tid,data} = props ?? {};
+
+          return  renameTeam(tid,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RenameTeamMutationResult = NonNullable<Awaited<ReturnType<typeof renameTeam>>>
+    export type RenameTeamMutationBody = BodyType<TeamNameInput>
+    export type RenameTeamMutationError = ErrorType<MemberError>
+    export type RenameTeamMutationVariables = {tid: string;data: BodyType<TeamNameInput>}
+
+    export const useRenameTeam = <TError = ErrorType<MemberError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof renameTeam>>, TError,RenameTeamMutationVariables, TContext>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof renameTeam>>,
+        TError,
+        RenameTeamMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRenameTeamMutationOptions(options), queryClient);
+    }
+
+/**
+ * The caller leaves the team: their membership and squad memberships here end, history stays, the account still signs in. The last owner must hand over first: 409 last_owner.
+ */
+export const leaveTeam = (
+    tid: string,
+ options?: SecondParameter<typeof customInstance>,signal?: AbortSignal
+) => {
+
+
+      return customInstance<void>(
+      {url: `/api/v2/tenants/${tid}/members/me`, method: 'DELETE', signal
+    },
+      options);
+    }
+
+
+
+
+export const getLeaveTeamMutationKey = () => ['leaveTeam'] as const;
+
+export const getLeaveTeamMutationOptions = <TError = ErrorType<MemberError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof leaveTeam>>, TError,LeaveTeamMutationVariables, TContext>, request?: SecondParameter<typeof customInstance>}
+): UseMutationOptions<Awaited<ReturnType<typeof leaveTeam>>, TError,LeaveTeamMutationVariables, TContext> => {
+
+const mutationKey = getLeaveTeamMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof leaveTeam>>, LeaveTeamMutationVariables> = (props) => {
+          const {tid} = props ?? {};
+
+          return  leaveTeam(tid,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type LeaveTeamMutationResult = NonNullable<Awaited<ReturnType<typeof leaveTeam>>>
+
+    export type LeaveTeamMutationError = ErrorType<MemberError>
+    export type LeaveTeamMutationVariables = {tid: string}
+
+    export const useLeaveTeam = <TError = ErrorType<MemberError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof leaveTeam>>, TError,LeaveTeamMutationVariables, TContext>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof leaveTeam>>,
+        TError,
+        LeaveTeamMutationVariables,
+        TContext
+      > => {
+      return useMutation(getLeaveTeamMutationOptions(options), queryClient);
     }
