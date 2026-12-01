@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { leaveTeam } from '@/features/settings/api/generated'
-import { codeOf } from '@/lib/api-client'
+import { codeOf, statusOf } from '@/lib/api-client'
 import { useSelfServeTeams } from '@/lib/deploy-mode'
 import { navigation, rememberTenant, switchTenant, useMyTenants } from '@/app/auth/current-tenant'
 import { CreateTeamForm } from './create-team-form'
@@ -24,7 +24,14 @@ export function TeamSwitcher() {
   const items = tenants.data?.items ?? []
   const current = items[0]
   const leave = useMutation({
-    mutationFn: () => leaveTeam(current!.id),
+    mutationFn: async () => {
+      try {
+        await leaveTeam(current!.id)
+      } catch (e) {
+        // 404: an owner removed the caller meanwhile, so they are out either way.
+        if (statusOf(e) !== 404) throw e
+      }
+    },
     onSuccess: () => {
       // The next team, if any, opens; with none left the shell shows the no-team screen.
       rememberTenant(items[1]?.id ?? '')
@@ -75,7 +82,12 @@ export function TeamSwitcher() {
           <AlertDialogDescription>退出后你看不到这个团队，你在里面的记录保留；要回来需要管理员的邀请链接。</AlertDialogDescription>
         </AlertDialogHeader>
         {leave.isError && <p role="alert" className="text-sm text-destructive">
-          {codeOf(leave.error) === 'last_owner' ? '你是这个团队唯一的管理员，请先在「设置 → 小队 → 成员与邀请」把别人设为管理员。' : '退出失败，请重试。'}
+          {codeOf(leave.error) !== 'last_owner'
+            ? '退出失败，请重试。'
+            : current.role === 'owner'
+              ? '你是这个团队唯一的管理员，请先在「设置 → 小队 → 成员与邀请」把别人设为管理员。'
+              // The team has no owner who can sign in; members stay until the deployer recovers one.
+              : '这个团队目前没有能登录的管理员，暂时不能退出。请联系部署方用 admin-invite 找回管理员后再试。'}
         </p>}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={leave.isPending}>取消</AlertDialogCancel>

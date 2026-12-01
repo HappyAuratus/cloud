@@ -82,6 +82,32 @@ describe('self-serve teams', () => {
     expect(assigned).toEqual([])
   })
 
+  it('tells a member that a team without an active owner cannot be left yet', async () => {
+    serve({ tenants: [ops], providers: { providers: ['huawei-idaas'], selfServeTeams: true } }, [], (c) =>
+      c.url === `/api/v2/tenants/${ops.id}/members/me` && c.method === 'delete'
+        ? { status: 409, data: { code: 'last_owner', params: {}, requestId: '00000000-0000-4000-8000-000000000009' } }
+        : undefined)
+    renderAt('/')
+    await userEvent.click(await screen.findByRole('button', { name: '当前团队：运维部' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: '退出「运维部」' }))
+    await userEvent.click(await screen.findByRole('button', { name: '退出团队' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('没有能登录的管理员')
+    expect(assigned).toEqual([])
+  })
+
+  it('treats being removed while leaving as having left', async () => {
+    serve({ tenants: [ops, research], providers: { providers: ['email'], selfServeTeams: true } }, [], (c) =>
+      c.url === `/api/v2/tenants/${ops.id}/members/me` && c.method === 'delete'
+        ? { status: 404, data: { code: 'not_found', params: {}, requestId: '00000000-0000-4000-8000-000000000009' } }
+        : undefined)
+    renderAt('/')
+    await userEvent.click(await screen.findByRole('button', { name: '当前团队：运维部' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: '退出「运维部」' }))
+    await userEvent.click(await screen.findByRole('button', { name: '退出团队' }))
+    await waitFor(() => expect(assigned).toEqual(['/']))
+    expect(rememberedTenant()).toBe(research.id)
+  })
+
   it('lets a member take over through an owner link after confirming', async () => {
     let accepted = false
     serve({ tenants: [ops], providers: { providers: ['huawei-idaas'], selfServeTeams: true } }, [], (c) => {
