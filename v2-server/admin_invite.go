@@ -38,6 +38,17 @@ func adminInvite(args []string, out io.Writer) error {
 	if fs.NArg() != 0 {
 		return fmt.Errorf("admin-invite takes no arguments, got %q", fs.Args())
 	}
+	// A blank name or id given on purpose (a typo, an unset shell variable) must not fall back to
+	// "the only team".
+	var blank string
+	fs.Visit(func(f *flag.Flag) {
+		if (f.Name == "team" || f.Name == "team-id") && strings.TrimSpace(f.Value.String()) == "" {
+			blank = f.Name
+		}
+	})
+	if blank != "" {
+		return fmt.Errorf("-%s is blank", blank)
+	}
 	if *team != "" && *teamID != "" {
 		return errors.New("give -team or -team-id, not both")
 	}

@@ -10,7 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// MaxTeamNameRunes bounds a team's display name, like an account's display name.
+// MaxTeamNameRunes bounds a team's display name.
 const MaxTeamNameRunes = 64
 
 // ErrInvalidTeamName reports a team name that is blank or too long.

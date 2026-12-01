@@ -108,9 +108,13 @@ func (h *handler) setMemberRole(w http.ResponseWriter, r *http.Request, a access
 }
 
 // leaveTeam ends the caller's own membership, like an owner removing them: squad memberships end,
-// history stays, and the account still signs in. The last owner must hand over first.
+// history stays, and the account still signs in. The last active owner must hand over first, and a
+// team with no active owner keeps its members until admin-invite recovers it.
 func (h *handler) leaveTeam(w http.ResponseWriter, r *http.Request, a access) {
 	switch e := h.store.RemoveMember(r.Context(), a.TenantID, a.UserID); {
+	case errors.Is(e, store.ErrNotFound):
+		// Removed by an owner while leaving: the caller is out either way.
+		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(e, store.ErrLastOwner):
 		fault(w, http.StatusConflict, "last_owner")
 	case e != nil:

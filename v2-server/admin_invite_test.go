@@ -98,6 +98,11 @@ func TestAdminInviteChecksConfigurationFirst(t *testing.T) {
 	if err := adminInvite([]string{"-db", "invalid database URL", "extra"}, &bytes.Buffer{}); err == nil {
 		t.Fatal("stray argument accepted")
 	}
+	for _, flag := range []string{"-team", "-team-id"} {
+		if err := adminInvite([]string{"-db", "invalid database URL", flag, "  "}, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "is blank") {
+			t.Fatalf("blank %s = %v", flag, err)
+		}
+	}
 }
 
 // Team names repeat, so admin-invite names a team by id; -list shows ids and active owners, and a
