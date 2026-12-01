@@ -797,7 +797,7 @@
         "tags": [
           "members"
         ],
-        "description": "The caller leaves the team: their membership and squad memberships here end, history stays, the account still signs in. The last owner who can sign in must hand over first, and nobody leaves a team none of whose owners can sign in until admin-invite recovers it: 409 last_owner. Leaving while an owner removes the caller is 204 too.",
+        "description": "The caller leaves the team: their membership and squad memberships here end, history stays, and the account still signs in. If leaving would leave no active owner, or the team already has none, the response is 409 last_owner. If an owner removes the caller after the leave request passes the membership check, the response is 204. If removal completes before that check, the response is 404 not_found.",
         "parameters": [
           {
             "name": "tid",

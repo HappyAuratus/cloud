@@ -342,8 +342,12 @@ func TestSelfServeTeamsMigrationUpgradesExistingData(t *testing.T) {
 			if e := old.pool.QueryRow(ctx, `INSERT INTO users (source, subject, display_name) VALUES ('test', 'u', 'U') RETURNING id`).Scan(&user); e != nil {
 				t.Fatal(e)
 			}
-			for _, team := range []string{demo, other} {
-				if _, e := old.pool.Exec(ctx, `INSERT INTO memberships (tenant_id, user_id, role) VALUES ($1, $2, 'owner')`, team, user); e != nil {
+			expected := map[string]Tenant{
+				demo:  {ID: demo, Name: DemoTenant, Status: "active", Role: RoleOwner, Demo: tc.wantDemo},
+				other: {ID: other, Name: "研发部", Status: "active", Role: RoleMember},
+			}
+			for _, team := range expected {
+				if _, e := old.pool.Exec(ctx, `INSERT INTO memberships (tenant_id, user_id, role) VALUES ($1, $2, $3)`, team.ID, user, team.Role); e != nil {
 					t.Fatal(e)
 				}
 			}
@@ -351,13 +355,12 @@ func TestSelfServeTeamsMigrationUpgradesExistingData(t *testing.T) {
 
 			s := mustOpen(t, config, head)
 			tenants, e := s.Tenants(ctx, user)
-			if e != nil || len(tenants) != 2 {
+			if e != nil || len(tenants) != len(expected) {
 				t.Fatalf("tenants after upgrade = %+v %v", tenants, e)
 			}
 			for _, tenant := range tenants {
-				want := tenant.ID == demo && tc.wantDemo
-				if tenant.Demo != want || tenant.Role != RoleOwner {
-					t.Fatalf("%s after upgrade = %+v, want demo %v", tenant.Name, tenant, want)
+				if want, ok := expected[tenant.ID]; !ok || tenant != want {
+					t.Fatalf("tenant after upgrade = %+v, want %+v", tenant, want)
 				}
 			}
 			if _, e := s.pool.Exec(ctx, `INSERT INTO tenants (name) VALUES ($1)`, DemoTenant); e != nil {
