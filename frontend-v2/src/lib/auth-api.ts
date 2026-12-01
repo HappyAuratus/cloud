@@ -6,6 +6,11 @@ import { http } from './api-client'
 /** The offered login methods, in the order the login screen shows them. */
 export interface Providers {
   providers: string[]
+  /**
+   * Whether any signed-in user may create a team (`V2_SELF_SERVE_TEAMS`, on by default). Older
+   * servers leave it out, which reads as off: no entry is shown that the server would refuse.
+   */
+  selfServeTeams?: boolean
 }
 
 export const getProviders = () => http.get<Providers>('/auth/providers').then((r) => r.data)

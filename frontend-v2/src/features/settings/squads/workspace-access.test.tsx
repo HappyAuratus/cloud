@@ -18,7 +18,7 @@ const link = (id: string, extra: object = {}) => ({
   expiresAt: '2026-11-25T00:00:00Z', usedByName: null, usedAt: null, ...extra,
 })
 
-function serve(state: { links: object[]; members: { userId: string; displayName: string; role: string }[] }, seen: string[]) {
+function serve(state: { links: object[]; members: { userId: string; displayName: string; role: string }[]; name?: string }, seen: string[]) {
   fakeBackend((c) => {
     const url = c.url ?? ''
     if (url === `/api/v2/tenants/${tenantId}/invite-links` && c.method === 'get') return { status: 200, data: { items: state.links } }
@@ -34,6 +34,22 @@ function serve(state: { links: object[]; members: { userId: string; displayName:
     }
     if (url === `/api/v1/tenants/${tenantId}/members`) {
       return { status: 200, data: { items: state.members.map((m) => ({ id: m.userId, tenantId, status: 'active', version: 1, ...m })), nextCursor: '' } }
+    }
+    if (url === '/api/v1/me/tenants') {
+      return { status: 200, data: { items: [{ id: tenantId, name: state.name ?? '研发部', status: 'active', role: 'owner' }], nextCursor: '' } }
+    }
+    if (url === `/api/v2/tenants/${tenantId}` && c.method === 'patch') {
+      const { name } = JSON.parse(String(c.data)) as { name: string }
+      seen.push(`rename ${name}`)
+      state.name = name
+      return { status: 200, data: { id: tenantId, name } }
+    }
+    if (url.startsWith(`/api/v2/tenants/${tenantId}/members/`) && c.method === 'patch') {
+      const uid = url.split('/').pop()!
+      const { role } = JSON.parse(String(c.data)) as { role: string }
+      seen.push(`role ${uid} ${role}`)
+      state.members = state.members.map((m) => (m.userId === uid ? { ...m, role } : m))
+      return { status: 200, data: { userId: uid, role } }
     }
     if (url.startsWith(`/api/v2/tenants/${tenantId}/members/`) && c.method === 'delete') {
       seen.push(`remove ${url.split('/').pop()}`)
@@ -108,5 +124,41 @@ describe('WorkspaceAccess', () => {
     await user.click(within(roster).getByRole('button', { name: '确认移出' }))
     await waitFor(() => expect(seen).toContain(`remove ${alice}`))
     await waitFor(() => expect(within(roster).queryByText('Alice')).not.toBeInTheDocument())
+  })
+
+  it('promotes a member, then lets the first owner step down but never the last', async () => {
+    const user = userEvent.setup()
+    const seen: string[] = []
+    serve({
+      links: [],
+      members: [
+        { userId: me, displayName: '演示用户', role: 'owner' },
+        { userId: alice, displayName: 'Alice', role: 'member' },
+      ],
+    }, seen)
+    renderSettingsPage(<WorkspaceAccess tenantId={tenantId} userId={me} squads={squads} />, '/settings/squads')
+    const roster = await screen.findByRole('region', { name: '工作区成员' })
+    // Alone as owner, the signed-in owner cannot step down.
+    await waitFor(() => expect(within(roster).getByRole('button', { name: '设为成员' })).toBeDisabled())
+    await user.click(within(roster).getByRole('button', { name: '设为管理员' }))
+    await waitFor(() => expect(seen).toContain(`role ${alice} owner`))
+    await waitFor(() => expect(within(roster).getAllByRole('button', { name: '设为成员' })).toHaveLength(2))
+    for (const b of within(roster).getAllByRole('button', { name: '设为成员' })) expect(b).toBeEnabled()
+  })
+
+  it('renames the team', async () => {
+    const user = userEvent.setup()
+    const seen: string[] = []
+    serve({ links: [], members: [{ userId: me, displayName: '演示用户', role: 'owner' }] }, seen)
+    renderSettingsPage(<WorkspaceAccess tenantId={tenantId} userId={me} squads={squads} />, '/settings/squads')
+    const field = await screen.findByLabelText('名称')
+    await waitFor(() => expect(field).toHaveValue('研发部'))
+    const section = screen.getByRole('region', { name: '团队名称' })
+    expect(within(section).getByRole('button', { name: '保存' })).toBeDisabled()
+    await user.clear(field)
+    await user.type(field, '平台部')
+    await user.click(within(section).getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(seen).toContain('rename 平台部'))
+    await waitFor(() => expect(field).toHaveValue('平台部'))
   })
 })

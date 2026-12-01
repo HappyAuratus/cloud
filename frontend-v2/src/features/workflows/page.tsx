@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { useGetApiV1MeTenants } from "@/api/me/me";
+import { useMyTenants } from "@/app/auth/current-tenant";
 import { I18nextProvider } from "react-i18next";
 import "@xyflow/react/dist/style.css";
 import { Toaster } from "@/components/ui/sonner";
@@ -22,7 +22,7 @@ import { WorkflowSidebar } from "./workflow-sidebar";
  * with desktop's policy, and starts over when the tenant changes.
  */
 export default function Page() {
-  const tenants = useGetApiV1MeTenants();
+  const tenants = useMyTenants();
   const tenantId = tenants.data?.items[0]?.id;
   if (!tenantId) {
     const message = tenants.isError

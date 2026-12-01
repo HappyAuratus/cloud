@@ -3,7 +3,7 @@ import { isAxiosError } from 'axios'
 import { create } from 'zustand'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { PluginCatalogEntry, SpacePlugin } from '@/api/generated.schemas'
-import { useGetApiV1MeTenants } from '@/api/me/me'
+import { useMyTenants } from '@/app/auth/current-tenant'
 import {
   deleteApiV1TenantsTidSpacesSpaceIdPlugins,
   getGetApiV1TenantsTidSpacesSpaceIdPluginsQueryKey,
@@ -67,7 +67,7 @@ export function marketCatalogRefetchInterval(
  * selection version.
  */
 export function usePluginMarketplace() {
-  const tenants = useGetApiV1MeTenants()
+  const tenants = useMyTenants()
   const tenantId = tenants.data?.items?.[0]?.id ?? ''
   const spaces = useGetApiV1TenantsTidSpaces(tenantId, undefined, {
     query: { enabled: tenantId !== '' },

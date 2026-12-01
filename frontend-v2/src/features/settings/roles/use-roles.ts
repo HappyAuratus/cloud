@@ -1,6 +1,6 @@
 import { isAxiosError } from 'axios'
 import { useQueryClient } from '@tanstack/react-query'
-import { useGetApiV1MeTenants } from '@/api/me/me'
+import { useMyTenants } from '@/app/auth/current-tenant'
 import {
   getListRolesQueryKey,
   useCreateRole,
@@ -51,7 +51,7 @@ export function isRoleNameConflict(error: unknown) {
  * in the workspace.
  */
 export function useWorkspaceRoles() {
-  const tenants = useGetApiV1MeTenants()
+  const tenants = useMyTenants()
   const tenantId = tenants.data?.items?.[0]?.id ?? ''
   const client = useQueryClient()
   const query = useListRoles(tenantId, {

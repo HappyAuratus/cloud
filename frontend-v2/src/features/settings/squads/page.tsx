@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router'
 import { Plus, UserPlus, Users } from 'lucide-react'
 import type { MemberListItem, SpacePlugin } from '@/api/generated.schemas'
-import { useGetApiV1MeTenants } from '@/api/me/me'
+import { useMyTenants } from '@/app/auth/current-tenant'
 import { useUser } from '@/app/auth/user'
 import { useEmailLogin } from '@/lib/deploy-mode'
 import { Button } from '@/components/ui/button'
@@ -30,8 +30,8 @@ type Panel = { kind: 'create' } | { kind: 'access' } | { kind: 'detail'; id: str
  */
 export default function SquadsPage() {
   const me = useUser()
-  // v2 signs everyone into one team, so the workspace is the first membership.
-  const tenants = useGetApiV1MeTenants()
+  // The current team comes first (see useMyTenants).
+  const tenants = useMyTenants()
   const workspace = tenants.data?.items[0]
   const tenantId = workspace?.id ?? ''
   const workspaceRole = workspace?.role

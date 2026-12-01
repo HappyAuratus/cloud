@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react'
-import { useGetApiV1MeTenants } from '@/api/me/me'
+import { useMyTenants } from '@/app/auth/current-tenant'
 import type { User } from '@/api/generated.schemas'
 
 export const UserContext = createContext<User | null>(null)
@@ -20,7 +20,7 @@ export type WorkspaceRole = 'owner' | 'member'
  * while that request is pending.
  */
 export function useRole(): WorkspaceRole | null {
-  const tenants = useGetApiV1MeTenants()
+  const tenants = useMyTenants()
   const role = tenants.data?.items?.[0]?.role
   return role === 'owner' || role === 'member' ? role : null
 }

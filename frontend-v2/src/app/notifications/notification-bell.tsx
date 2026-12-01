@@ -3,7 +3,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteD
 import { isAxiosError } from 'axios'
 import { Bell } from 'lucide-react'
 import { useNavigate } from 'react-router'
-import { useGetApiV1MeTenants } from '@/api/me/me'
+import { useMyTenants } from '@/app/auth/current-tenant'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { listNotifications, readNotifications, type Notification, type NotificationList } from '@/lib/tasks-api/generated'
 import { cn } from '@/lib/utils'
@@ -69,7 +69,7 @@ const formatTime = (iso: string): string =>
  * once the server says the caller lost access to the workspace.
  */
 export function NotificationBell() {
-  const tenants = useGetApiV1MeTenants()
+  const tenants = useMyTenants()
   const tenantId = tenants.data?.items?.[0]?.id ?? ''
   const newest = useQuery({
     queryKey: newestKey(tenantId),
