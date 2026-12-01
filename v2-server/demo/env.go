@@ -322,7 +322,7 @@ func (s *Seeder) Scope(ctx context.Context, email string) (execution.Scope, erro
 		return execution.Scope{}, err
 	}
 	for _, t := range tenants {
-		if t.Name == store.DemoTenant {
+		if t.Demo {
 			return execution.Scope{TenantID: t.ID, UserID: user.ID}, nil
 		}
 	}

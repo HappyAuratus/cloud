@@ -122,9 +122,12 @@ type Tenant struct {
 	Name   string `json:"name"`
 	Status string `json:"status"`
 	Role   string `json:"role"`
+	// Demo marks the development demo team the startup preset seats accounts in. Names repeat and
+	// can change, so code finds that team by this flag, never by DemoTenant.
+	Demo bool `json:"-"`
 }
 
-// DemoTenant is the tenant every development login joins.
+// DemoTenant is the name the development demo team is created with.
 const DemoTenant = "演示团队"
 
 // Logout ends the web session; ending an unknown one is not an error. It never ends a desktop
@@ -159,7 +162,7 @@ func (s *Store) SessionUser(ctx context.Context, token string) (User, error) {
 // Tenants lists the user's tenants by name.
 func (s *Store) Tenants(ctx context.Context, userID string) ([]Tenant, error) {
 	rows, e := s.pool.Query(ctx, `
-		SELECT t.id, t.name, t.status, m.role
+		SELECT t.id, t.name, t.status, m.role, t.demo
 		FROM memberships m JOIN tenants t ON t.id = m.tenant_id
 		WHERE m.user_id = $1 ORDER BY t.name, t.id`, userID)
 	if e != nil {

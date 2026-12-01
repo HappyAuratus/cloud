@@ -62,6 +62,9 @@ type InvitePreview struct {
 	Squad         *InviteSquad `json:"squad"`
 	Role          string       `json:"role"`
 	AlreadyMember bool         `json:"alreadyMember"`
+	// CanTakeOver is set when the visitor is already a member, not an owner, and the link is a usable
+	// owner link: confirming it makes them an owner (self-serve teams D4).
+	CanTakeOver bool `json:"canTakeOver"`
 }
 
 // InviteTenant names the workspace a link joins.
@@ -118,43 +121,6 @@ func (s *Store) CreateInviteLink(ctx context.Context, tenant, creator, squad str
 		return InviteLink{}, "", fmt.Errorf("read created invite link: %d rows", len(links))
 	}
 	return links[0], token, nil
-}
-
-// CreateOwnerInvite is the admin-invite command's write: it makes sure the named workspace exists
-// and adds a one-time owner link into it. No HTTP route reaches it.
-func (s *Store) CreateOwnerInvite(ctx context.Context, tenantName string) (tenantID, token string, e error) {
-	token, e = newInviteToken()
-	if e != nil {
-		return "", "", e
-	}
-	e = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if e := tx.QueryRow(ctx, `
-			INSERT INTO tenants (name) VALUES ($1)
-			ON CONFLICT (name) DO UPDATE SET name = excluded.name
-			RETURNING id`, tenantName).Scan(&tenantID); e != nil {
-			return fmt.Errorf("ensure tenant: %w", e)
-		}
-		if _, e := tx.Exec(ctx, `
-			INSERT INTO v2_invite_links (token_hash, tenant_id, role, expires_at)
-			VALUES ($1, $2, 'owner', now() + $3::interval)`, hash(token), tenantID, OwnerInviteTTL.String()); e != nil {
-			return fmt.Errorf("create owner invite: %w", e)
-		}
-		return nil
-	})
-	return tenantID, token, e
-}
-
-// TenantNames lists every workspace name, for the admin-invite command to pick or report.
-func (s *Store) TenantNames(ctx context.Context) ([]string, error) {
-	rows, e := s.pool.Query(ctx, `SELECT name FROM tenants ORDER BY name`)
-	if e != nil {
-		return nil, fmt.Errorf("list tenant names: %w", e)
-	}
-	names, e := pgx.CollectRows(rows, pgx.RowTo[string])
-	if e != nil {
-		return nil, fmt.Errorf("list tenant names: %w", e)
-	}
-	return names, nil
 }
 
 // ListInviteLinks returns the workspace's links still usable, then the used ones, newest first.
@@ -250,13 +216,23 @@ func readInvite(ctx context.Context, q pgx.Tx, token string, lock bool) (inviteR
 	return r, nil
 }
 
-func isMember(ctx context.Context, tx pgx.Tx, tenant, user string) (bool, error) {
-	var joined bool
-	if e := tx.QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM memberships WHERE tenant_id = $1 AND user_id = $2)`, tenant, user).Scan(&joined); e != nil {
-		return false, fmt.Errorf("look up membership: %w", e)
+// memberRole is the user's role in the workspace, or "" when they are not a member.
+func memberRole(ctx context.Context, tx pgx.Tx, tenant, user string) (string, error) {
+	var role string
+	e := tx.QueryRow(ctx, `
+		SELECT role FROM memberships WHERE tenant_id = $1 AND user_id = $2`, tenant, user).Scan(&role)
+	if errors.Is(e, pgx.ErrNoRows) {
+		return "", nil
 	}
-	return joined, nil
+	if e != nil {
+		return "", fmt.Errorf("look up membership: %w", e)
+	}
+	return role, nil
+}
+
+// takesOver reports whether accepting this link would make an existing member an owner.
+func takesOver(r inviteRow, role string) bool {
+	return role != "" && role != RoleOwner && r.role == RoleOwner
 }
 
 // PreviewInvite tells the signed-in user where a link leads and whether it is still usable. It
@@ -268,11 +244,12 @@ func (s *Store) PreviewInvite(ctx context.Context, token, user string) (InvitePr
 		if e != nil {
 			return e
 		}
-		joined, e := isMember(ctx, tx, r.tenant, user)
+		role, e := memberRole(ctx, tx, r.tenant, user)
 		if e != nil {
 			return e
 		}
-		p = InvitePreview{State: r.state, Tenant: InviteTenant{ID: r.tenant, Name: r.tenantName}, Role: r.role, AlreadyMember: joined}
+		p = InvitePreview{State: r.state, Tenant: InviteTenant{ID: r.tenant, Name: r.tenantName}, Role: r.role,
+			AlreadyMember: role != "", CanTakeOver: takesOver(r, role) && r.state == InviteActive}
 		if r.squadID != nil {
 			p.Squad = &InviteSquad{ID: *r.squadID, Name: *r.squadName}
 		}
@@ -284,7 +261,9 @@ func (s *Store) PreviewInvite(ctx context.Context, token, user string) (InvitePr
 // AcceptInvite joins the signed-in user to the link's workspace in one transaction: the link row is
 // locked, checked unused, unexpired and unrevoked, marked used by this user, and the membership
 // (with the link's role, and its squad when that squad is still live) is added. A user who is
-// already a member just gets the workspace back and the link stays unused. It returns the
+// already a member just gets the workspace back and the link stays unused, except that a member who
+// is not an owner confirming an owner link takes over: the same checks, the link marked used, and
+// the member raised to owner, all in this transaction (self-serve teams D4). It returns the
 // workspace id; an unusable link is InviteUnavailableError.
 func (s *Store) AcceptInvite(ctx context.Context, token, user string) (string, error) {
 	var tenant string
@@ -294,9 +273,12 @@ func (s *Store) AcceptInvite(ctx context.Context, token, user string) (string, e
 			return e
 		}
 		tenant = r.tenant
-		joined, e := isMember(ctx, tx, r.tenant, user)
-		if e != nil || joined {
+		role, e := memberRole(ctx, tx, r.tenant, user)
+		if e != nil {
 			return e
+		}
+		if role != "" && !takesOver(r, role) {
+			return nil
 		}
 		if r.state != InviteActive {
 			return InviteUnavailableError{Reason: r.state}
@@ -304,6 +286,13 @@ func (s *Store) AcceptInvite(ctx context.Context, token, user string) (string, e
 		if _, e := tx.Exec(ctx, `
 			UPDATE v2_invite_links SET used_by = $2, used_at = now() WHERE id = $1`, r.id, user); e != nil {
 			return fmt.Errorf("use invite: %w", e)
+		}
+		if role != "" {
+			if _, e := tx.Exec(ctx, `
+				UPDATE memberships SET role = 'owner' WHERE tenant_id = $1 AND user_id = $2`, r.tenant, user); e != nil {
+				return fmt.Errorf("take over workspace: %w", e)
+			}
+			return nil
 		}
 		if _, e := tx.Exec(ctx, `
 			INSERT INTO memberships (tenant_id, user_id, role) VALUES ($1, $2, $3)`, r.tenant, user, r.role); e != nil {
@@ -332,35 +321,9 @@ func (s *Store) AcceptInvite(ctx context.Context, token, user string) (string, e
 // sign in. The last owner cannot be removed. Unknown members are ErrNotFound.
 func (s *Store) RemoveMember(ctx context.Context, tenant, user string) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		// Lock the owner rows and the target's row, in a fixed order, so two owners removing each
-		// other cannot both succeed; other members' rows stay free.
-		rows, e := tx.Query(ctx, `
-			SELECT user_id::text, role FROM memberships
-			WHERE tenant_id = $1 AND (role = 'owner' OR user_id::text = $2)
-			ORDER BY user_id FOR UPDATE`, tenant, user)
+		owners, role, e := lockOwners(ctx, tx, tenant, user)
 		if e != nil {
-			return fmt.Errorf("lock memberships: %w", e)
-		}
-		owners, found := 0, false
-		var role string
-		for rows.Next() {
-			var id, r string
-			if e := rows.Scan(&id, &r); e != nil {
-				rows.Close()
-				return fmt.Errorf("lock memberships: %w", e)
-			}
-			if r == RoleOwner {
-				owners++
-			}
-			if id == user {
-				found, role = true, r
-			}
-		}
-		if e := rows.Err(); e != nil {
-			return fmt.Errorf("lock memberships: %w", e)
-		}
-		if !found {
-			return ErrNotFound
+			return e
 		}
 		if role == RoleOwner && owners == 1 {
 			return ErrLastOwner

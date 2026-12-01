@@ -77,7 +77,7 @@ func safeMethod(m string) bool {
 
 // providers lists the offered login methods in display order.
 func (h *handler) providers(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"providers": h.loginProviders()})
+	writeJSON(w, http.StatusOK, map[string]any{"providers": h.loginProviders(), "selfServeTeams": !h.opts.DisableSelfServeTeams})
 }
 
 // login is the Gateway's POST /auth/login. The email login signs in at once and sends the browser

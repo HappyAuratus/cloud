@@ -93,6 +93,10 @@ func runWithListener(addr, dbURL string, cleanup, fixture, testFixtures bool, li
 	if e != nil {
 		return e
 	}
+	selfServe, e := parseSelfServeTeams(os.Getenv("V2_SELF_SERVE_TEAMS"))
+	if e != nil {
+		return e
+	}
 	// -cleanup only removes Node directories and serves nothing, so it needs no login configuration.
 	var redirects map[string]loginpkg.Provider
 	if !cleanup {
@@ -386,19 +390,20 @@ func runWithListener(addr, dbURL string, cleanup, fixture, testFixtures bool, li
 		go driver.WarmDemo(ctx, demo.ID, agentruntime.Project{MirrorPath: demo.MirrorPath, Commit: demo.Commit, SnapshotRef: demo.SnapshotRef})
 	}
 	options := withWorkflowDomain(server.Options{
-		RefreshOfficial:    refreshOfficial,
-		SessionTTL:         7 * 24 * time.Hour,
-		LoginProviders:     login,
-		LoginRedirects:     redirects,
-		PublicURL:          publicURL,
-		Projects:           projects,
-		Execution:          runtime,
-		Catalog:            runtime,
-		TaskRuns:           taskRuns,
-		TaskDecompositions: decompositions,
-		TaskWorkflows:      taskWorkflows,
-		Deliveries:         delivery,
-		MaxPatchBytes:      maxPatch,
+		RefreshOfficial:       refreshOfficial,
+		SessionTTL:            7 * 24 * time.Hour,
+		LoginProviders:        login,
+		LoginRedirects:        redirects,
+		PublicURL:             publicURL,
+		DisableSelfServeTeams: !selfServe,
+		Projects:              projects,
+		Execution:             runtime,
+		Catalog:               runtime,
+		TaskRuns:              taskRuns,
+		TaskDecompositions:    decompositions,
+		TaskWorkflows:         taskWorkflows,
+		Deliveries:            delivery,
+		MaxPatchBytes:         maxPatch,
 		// The signal context ends with the process, before the database pool is closed.
 		Context: ctx,
 	}, workflowRuns)
@@ -538,7 +543,7 @@ func prepareDemo(ctx context.Context, db *store.Store, projects *projectrepos.Se
 		return execution.Scope{}, store.Project{}, e
 	}
 	for _, tenant := range tenants {
-		if tenant.Name == store.DemoTenant {
+		if tenant.Demo {
 			scope := execution.Scope{TenantID: tenant.ID, UserID: user.ID}
 			project, err := projects.SeedDemo(ctx, scope)
 			return scope, project, err

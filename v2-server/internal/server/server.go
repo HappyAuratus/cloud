@@ -44,6 +44,9 @@ type Store interface {
 	PreviewInvite(ctx context.Context, token, user string) (store.InvitePreview, error)
 	AcceptInvite(ctx context.Context, token, user string) (string, error)
 	RemoveMember(ctx context.Context, tenant, user string) error
+	SetMemberRole(ctx context.Context, tenant, user, role string) error
+	CreateTeam(ctx context.Context, user, name, key string) (store.Tenant, error)
+	RenameTenant(ctx context.Context, tenant, name string) error
 	Logout(ctx context.Context, token string) error
 	SessionUser(ctx context.Context, token string) (store.User, error)
 	StartDesktopToken(ctx context.Context, userID string) (string, store.User, error)
@@ -90,6 +93,10 @@ type Options struct {
 	// LoginRedirects implements every offered login method other than email, by name. Their
 	// callback is PublicURL + /auth/callback/<name>, so PublicURL must be set when any is offered.
 	LoginRedirects map[string]login.Provider
+	// DisableSelfServeTeams turns off creating teams (V2_SELF_SERVE_TEAMS=false): the create route
+	// answers 403 self_serve_teams_disabled and /auth/providers tells the page to hide the entry.
+	// The zero value keeps it on, the default (self-serve teams D2).
+	DisableSelfServeTeams bool
 	// PublicURL is the address browsers use for this server (V2_PUBLIC_URL). When set, it is the
 	// only origin cookie-authenticated writes accept, and an https address makes the session cookie
 	// Secure with the __Host- prefix. Nil compares Origin with the request's Host instead.
@@ -170,6 +177,10 @@ func newRouter(h *handler) *router {
 	rt.tenant("GET /api/v1/tenants/{tid}/members", h.members)
 	rt.owner("POST /api/v2/tenants/{tid}/members", h.invite)
 	rt.owner("DELETE /api/v2/tenants/{tid}/members/{uid}", h.removeMember)
+	rt.owner("PATCH /api/v2/tenants/{tid}/members/{uid}", h.setMemberRole)
+	rt.tenant("DELETE /api/v2/tenants/{tid}/members/me", h.leaveTeam)
+	rt.session("POST /api/v2/tenants", h.createTeam)
+	rt.owner("PATCH /api/v2/tenants/{tid}", h.renameTeam)
 	rt.owner("POST /api/v2/tenants/{tid}/invite-links", h.createInviteLink)
 	rt.owner("GET /api/v2/tenants/{tid}/invite-links", h.inviteLinks)
 	rt.owner("DELETE /api/v2/tenants/{tid}/invite-links/{id}", h.revokeInviteLink)
