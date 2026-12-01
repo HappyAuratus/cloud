@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -107,6 +108,46 @@ func TestConcurrentRetriesOfOneKeyCreateOneTeam(t *testing.T) {
 	}
 	if c := f.count(t, `SELECT count(*) FROM memberships WHERE user_id = $1`, user); c != 1 {
 		t.Fatalf("teams created = %d", c)
+	}
+}
+
+// Core cases 1 and 2: creating a team is one transaction. When a late step of the initialization
+// fails (here the starter skills), nothing of it stays: no team, membership, space or idempotency
+// record, so a retry with the same key creates the team once.
+func TestCreateTeamLeavesNothingWhenInitializationFails(t *testing.T) {
+	f := newSquadFixture(t)
+	user := f.outsider(t, "user")
+	tenants := f.count(t, `SELECT count(*) FROM tenants`)
+	spaces := f.count(t, `SELECT count(*) FROM v2_spaces`)
+	if _, e := f.db.Exec(f.ctx, `
+		CREATE FUNCTION refuse_skill() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN RAISE EXCEPTION 'skill refused'; END $$;
+		CREATE TRIGGER refuse_skill BEFORE INSERT ON v2_skills FOR EACH ROW EXECUTE FUNCTION refuse_skill()`); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := f.store.CreateTeam(f.ctx, user, "研发部", "k1"); e == nil || !strings.Contains(e.Error(), "skill refused") {
+		t.Fatalf("create with a failing step = %v", e)
+	}
+	for what, n := range map[string]int{
+		"teams":       f.count(t, `SELECT count(*) FROM tenants`) - tenants,
+		"memberships": f.count(t, `SELECT count(*) FROM memberships WHERE user_id = $1`, user),
+		"spaces":      f.count(t, `SELECT count(*) FROM v2_spaces`) - spaces,
+		"agents":      f.count(t, `SELECT count(*) FROM v2_space_agents WHERE tenant_id NOT IN (SELECT tenant_id FROM memberships)`),
+		"creations":   f.count(t, `SELECT count(*) FROM v2_team_creations WHERE user_id = $1`, user),
+	} {
+		if n != 0 {
+			t.Fatalf("a failed creation left %d %s", n, what)
+		}
+	}
+	if _, e := f.db.Exec(f.ctx, `DROP TRIGGER refuse_skill ON v2_skills`); e != nil {
+		t.Fatal(e)
+	}
+	team, e := f.store.CreateTeam(f.ctx, user, "研发部", "k1")
+	if e != nil || f.member(t, team.ID, user) != store.RoleOwner {
+		t.Fatalf("retry = %+v %v", team, e)
+	}
+	if n := f.count(t, `SELECT count(*) FROM v2_skills WHERE tenant_id = $1 AND user_id = $2`, team.ID, user); n == 0 {
+		t.Fatal("the retried team got no starter skills")
 	}
 }
 
