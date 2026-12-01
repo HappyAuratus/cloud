@@ -203,12 +203,12 @@ func TestInviteLinkSquadMustBeLiveInTheWorkspace(t *testing.T) {
 
 func TestOwnerInviteCreatesTheWorkspaceAndItsFirstOwner(t *testing.T) {
 	f := newSquadFixture(t)
-	tenant, token, e := f.store.CreateOwnerInvite(f.ctx, "研发部")
+	tenant, token, e := f.store.CreateTenantWithOwnerInvite(f.ctx, "研发部")
 	if e != nil {
 		t.Fatal(e)
 	}
-	if names, e := f.store.TenantNames(f.ctx); e != nil || len(names) != 1 || names[0] != "研发部" {
-		t.Fatalf("names = %v %v", names, e)
+	if teams, e := f.store.AdminTenants(f.ctx); e != nil || len(teams) != 1 || teams[0].Name != "研发部" || teams[0].ID != tenant || teams[0].Owners != 0 {
+		t.Fatalf("teams = %+v %v", teams, e)
 	}
 	first := f.outsider(t, "first")
 	if p, e := f.store.PreviewInvite(f.ctx, token, first); e != nil || p.Role != store.RoleOwner || p.Tenant.Name != "研发部" {
@@ -227,9 +227,15 @@ func TestOwnerInviteCreatesTheWorkspaceAndItsFirstOwner(t *testing.T) {
 	if e := f.db.QueryRow(f.ctx, `SELECT count(*) FROM v2_space_agents WHERE tenant_id = $1`, tenant).Scan(&agents); e != nil || agents != len(store.BundledAgents) {
 		t.Fatalf("agents = %d %v", agents, e)
 	}
-	// Running the command again for the same name reuses the workspace.
-	if again, _, e := f.store.CreateOwnerInvite(f.ctx, "研发部"); e != nil || again != tenant {
-		t.Fatalf("again = %q %v", again, e)
+	// Another owner link goes into the same workspace by id; an unknown id is refused.
+	if _, e := f.store.CreateOwnerInvite(f.ctx, tenant); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := f.store.CreateOwnerInvite(f.ctx, "00000000-0000-0000-0000-000000000000"); !errors.Is(e, store.ErrNotFound) {
+		t.Fatalf("unknown workspace = %v", e)
+	}
+	if teams, e := f.store.AdminTenants(f.ctx); e != nil || len(teams) != 1 || teams[0].Owners != 1 {
+		t.Fatalf("teams = %+v %v", teams, e)
 	}
 }
 

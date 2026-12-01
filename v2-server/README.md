@@ -31,7 +31,8 @@ V2_LOGIN=email go run .                # 开发模式，监听 127.0.0.1:8090
 | `V2_DATA_DIR` | `$HOME/.ora-v2` | 仓库 mirror、marketplace checkout、Node 与对话目录；同一目录只允许一个进程持有，使用短路径以满足 Unix socket 长度限制；用 release 构建的 Node 时，它和各级父目录都不能组可写或其他人可写（不能放在 `/tmp` 下），否则启动时报错退出 |
 | `V2_DELIVERY_MAX_OBJECT_BYTES` | `67108864`（64 MiB） | 每轮交付上限，分别检查变更和未跟踪文件的大小总数，以及相对起点新增的 Git 对象的未压缩字节总数，须为正整数；超限记录「改动过大」 |
 | `V2_DELIVERY_MAX_PATCH_BYTES` | `16777216`（16 MiB） | 在线下载一次交付的完整 patch 的字节上限，须为不超过 `268435456`（256 MiB）的正整数，否则启动时报错退出；超限返回 413 `patch_too_large`，交付本身保留 |
-| `V2_USERS_FILE` | `users.json` | 启动时预置的账号文件（相对进程工作目录）：`users` 里的 `email`、可选的 `displayName`、`role`（`owner` / `member`）；`retired` 里列出要从成员页移除的旧预置 `email`。`users` 幂等写入，已存在的账号只更新名字和角色；不在 `users` 里的账号默认保留，只有 `retired` 中的地址会在首次启动时软删除。文件缺失、没有 owner、邮箱重复或 `users` 与 `retired` 重叠时拒绝启动 |
+| `V2_SELF_SERVE_TEAMS` | `true` | 是否允许任何已登录用户自助建团队（`POST /api/v2/tenants`），部署版和开发版都适用；只接受 `true` / `false`，其他值拒绝启动。`false` 时建团队返回 `403 self_serve_teams_disabled`，`/auth/providers` 的 `selfServeTeams` 为 `false`，前端不显示入口，新团队只能由 `admin-invite` 建出 |
+| `V2_USERS_FILE` | `users.json` | 启动时预置的账号文件（相对进程工作目录）：`users` 里的 `email`、可选的 `displayName`、`role`（`owner` / `member`）；`retired` 里列出要从成员页移除的旧预置 `email`。`users` 幂等写入：账号第一次写入时按预设角色加入演示团队，之后的启动只更新名字，不补回已退出的成员关系，也不覆盖角色；不在 `users` 里的账号默认保留，只有 `retired` 中的地址会在首次启动时软删除。文件缺失、没有 owner、邮箱重复或 `users` 与 `retired` 重叠时拒绝启动 |
 | `V2_PLUGIN_MARKETPLACE_URL` | `https://github.com/ora-space/marketplace` | 未设置使用开发默认，显式空字符串关闭官方源；插件市场 Git HTTPS 地址；禁止携带凭据、query 或 fragment。离线测试直接构造 Syncer 使用本地仓库 |
 | `V2_PLUGIN_MARKETPLACE_BRANCH` | `main` | 市场同步分支；启动时浅克隆并拉取，之后按间隔快进工作副本 |
 | `V2_PLUGIN_MARKETPLACE_INTERVAL` | `5m` | 市场刷新间隔；必须为正 duration。失败时保留上一版 PostgreSQL 快照 |
@@ -110,7 +111,7 @@ seed 在 [`demo/`](demo/README.md)：`env.go` 是上表和重置、准备本地 
 | 路由 | 来源 | 说明 |
 |---|---|---|
 | `GET /healthz` | 契约 | 数据库可达即 `ok` |
-| `GET /auth/providers` | Gateway | `{"providers": [...]}`：`V2_LOGIN` 开放的登录方式，按配置顺序 |
+| `GET /auth/providers` | Gateway | `{"providers": [...], "selfServeTeams": true}`：`V2_LOGIN` 开放的登录方式，按配置顺序；`selfServeTeams` 是 `V2_SELF_SERVE_TEAMS` 的值，前端据此决定是否显示「新建团队」 |
 | `POST /auth/login` | Gateway | 邮箱登录：`email` 必须是预置文件或 owner 邀请过的账号，否则 `403 email_not_invited`，不会自动建用户；成功后设置会话 Cookie（`ora_session`，`V2_PUBLIC_URL` 为 https 时 `__Host-ora_session`），`authorizationUrl` 即 `returnTo`（只接受站内路径）。`V2_LOGIN` 没开的方式返回 `400 unknown_provider`；`Origin` 是别的站点时 `403 origin_mismatch`。只凭邮箱就能登录等于谁都能冒充谁，**仅用于演示环境** |
 | `GET /auth/callback/{provider}` | Gateway | 跳转式登录（`huawei-idaas`）回来的地址：核对登录尝试 Cookie（https 下为 `__Host-ora_login`、`Path=/`，防止兄弟子域种入别人的尝试；http 下为只发往这个路径的 `ora_login`）里的登录尝试（内存里，10 分钟、只能用一次；最多 10000 条，满了挤掉最早的，所以灌满它只会让别人未完成的登录重来，不会拒绝新登录）和 `state`，向提供方换取身份，按 `source`+`subject`（IDaaS 为 `huawei-corp`+`uuid`）找或建账号、刷新显示名，签会话后 303 回到发起登录时的 `returnTo`。失败一律 303 到 `/?login_error=failed\|unavailable\|disabled`，日志只记步骤和对方错误码。`POST /auth/login` 对跳转式方式返回提供方的登录地址，`returnTo` 不出现在其中；回调地址只由 `V2_PUBLIC_URL` 得出 |
 | `POST /auth/logout` | Gateway | 吊销会话，`204`；`Origin` 是别的站点时 `403 origin_mismatch` |
@@ -134,7 +135,7 @@ seed 在 [`demo/`](demo/README.md)：`env.go` 是上表和重置、准备本地 
 
 ### 成员与邀请
 
-登录不等于入队：没有加入任何工作区的账号登录后，页面显示「还没有加入团队」（A6 D4）。入队靠一次性邀请链接；开了邮箱登录时另有按邮箱邀请。这些接口不在正式契约里，由独立候选契约 [`members.openapi.json`](members.openapi.json) 描述（正式 Cloud 的成员写入收敛后替换）。
+登录不等于入队：没有加入任何工作区的账号登录后，页面显示「还没有加入团队」（A6 D4）。入队靠一次性邀请链接；开了邮箱登录时另有按邮箱邀请。`V2_SELF_SERVE_TEAMS` 打开（默认）时，任何已登录用户也可以自己建团队并成为它的 owner（自助建团队 ADR）。团队名称只用于显示，可以重名；开发版的演示团队按 `tenants.demo` 标记找到，不按名称。这些接口不在正式契约里，由独立候选契约 [`members.openapi.json`](members.openapi.json) 描述（正式 Cloud 的成员写入收敛后替换）。
 
 | 路由 | 行为 |
 |---|---|
@@ -142,13 +143,17 @@ seed 在 [`demo/`](demo/README.md)：`env.go` 是上表和重置、准备本地 
 | `POST /api/v2/tenants/{tid}/invite-links` | owner 生成一条成员邀请链接，`squadId` 选填（同时加入该未归档小队，否则 `404 squad_not_found`）。令牌 256 位随机数，库里只存 SHA-256；7 天内有效、只能用一次。响应里的 `url` 是唯一一次出现令牌的地方：设置了 `V2_PUBLIC_URL` 时是绝对地址，否则是站内路径 `/invite/<令牌>` |
 | `GET /api/v2/tenants/{tid}/invite-links` | owner 查看还能用的链接（生成人、小队、过期时间）和已用的链接（使用人、时间）；过期或吊销且没人用过的不列；从不返回令牌 |
 | `DELETE /api/v2/tenants/{tid}/invite-links/{id}` | owner 吊销一条没用过的链接，`204`；已用 `409 invite_already_used`，不存在 `404 invite_not_found` |
-| `POST /api/v1/invites/preview` | 登录用户查看链接去向：`{state, tenant, squad, role, alreadyMember}`，`state` 为 `active` / `used` / `expired` / `revoked`；不改变任何状态。令牌放请求体，不进访问日志。未知令牌 `404 invite_not_found` |
-| `POST /api/v1/invites/accept` | 加入：一个事务里锁定链接、核对未用未过期未吊销、标为已用并记下使用人，按链接的角色加入工作区（选了小队且小队仍有效就同时加入），返回 `{tenantId}`。已是成员直接返回，链接不消耗。不可用 `410 invite_unavailable`（`params.reason`：`used` / `expired` / `revoked`） |
+| `POST /api/v2/tenants` | 任何已登录用户建团队，不要求已是任何团队的成员：`{name}`（去掉首尾空白后 1–64 字），同一事务里建出团队、调用者成为 `owner`、补上默认空间和内置 Agent；starter skill 按账号只发一次，已在别的团队领过的人不再发。返回 `201 {tenant}`。带 `Idempotency-Key` 时同一用户同一键重试返回第一次建出的团队，换名字复用键 `409 idempotency_conflict`。名称空白或过长 `400 invalid_name`；开关关闭 `403 self_serve_teams_disabled`；跨站 `403 origin_mismatch`。正式契约的 `POST /api/v1/tenants` 要求全局唯一的 `slug`，与可重名的团队名冲突，所以 v2 另开此路由 |
+| `PATCH /api/v2/tenants/{tid}` | owner 改团队名称 `{name}`，规则同上，返回 `{id, name}` |
+| `PATCH /api/v2/tenants/{tid}/members/{uid}` | owner 调整成员角色 `{role: owner|member}`，返回 `{userId, role}`。降级后团队没有 owner 时 `409 last_owner`；不是成员 `404 member_not_found`；其他角色 `400 invalid_role` |
+| `DELETE /api/v2/tenants/{tid}/members/me` | 成员自己退出，效果和被移出相同；最后一个 owner `409 last_owner`，须先把别人提为 owner |
+| `POST /api/v1/invites/preview` | 登录用户查看链接去向：`{state, tenant, squad, role, alreadyMember, canTakeOver}`，`canTakeOver` 表示访问者已是成员但不是 owner、而这是一条可用的 owner 链接，确认后会升为 owner；`state` 为 `active` / `used` / `expired` / `revoked`；不改变任何状态。令牌放请求体，不进访问日志。未知令牌 `404 invite_not_found` |
+| `POST /api/v1/invites/accept` | 加入：一个事务里锁定链接、核对未用未过期未吊销、标为已用并记下使用人，按链接的角色加入工作区（选了小队且小队仍有效就同时加入），返回 `{tenantId}`。已是成员直接返回，链接不消耗；例外是不是 owner 的成员确认 owner 链接时接任：同一事务里核对、标为已用并升为 owner。不可用 `410 invite_unavailable`（`params.reason`：`used` / `expired` / `revoked`） |
 | `DELETE /api/v2/tenants/{tid}/members/{uid}` | owner 把成员移出工作区：删除成员关系、结束他在本工作区小队里的编组（保留历史，小队 `version` 加一），账号保留、还能登录；下一个请求就看不到这个工作区。最后一个 owner `409 last_owner`，不是成员 `404 member_not_found` |
 
 邮箱登录只要求账号存在、未停用，不要求是成员，所以被移出的人仍能登录，看到的是「还没有加入团队」。
 
-**第一个管理员**：`v2-server admin-invite [-team <名称>]` 直连数据库（`V2_DATABASE_URL` 或 `-db`），确保这个工作区存在，写一条角色为 `owner`、24 小时有效、只能用一次的链接并打印，然后退出，不启动服务。库里只有一个工作区时可以省略 `-team`。HTTP 接口不能生成 `owner` 链接。这条命令也用来找回管理员（例如唯一的管理员离开）。第一个人打开链接加入时，新工作区会补上项目和 Agent 所需的默认空间。
+**第一个管理员与找回**：开关打开时，第一个管理员就是第一个自己建团队的人，不需要命令。`v2-server admin-invite [-list | -team-id <id> | -team <名称>]` 直连数据库（`V2_DATABASE_URL` 或 `-db`），写一条角色为 `owner`、24 小时有效、只能用一次的链接并打印，然后退出，不启动服务；主要用来找回管理员（例如所有 owner 都已离开或被停用），开关关闭时也用它建出团队。团队名称会重名，所以按 `-team-id` 指定；`-list` 列出每个团队的 id、名称和有效 owner 人数。`-team` 只在恰好一个团队叫这个名字时接受，没有这个名字时新建，有重名时报错并列出候选；库里只有一个团队时可以都不给。HTTP 接口不能生成 `owner` 链接。第一个人打开链接加入时，新工作区会补上项目和 Agent 所需的默认空间；已是成员（不是 owner）的人确认这条链接则接任 owner。
 
 令牌由邀请链接本身携带：接口里放请求体，但打开链接时它出现在浏览器地址里，没有会话时登录后回到这个地址，也会经过代理和服务的访问日志。它只能用一次、7 天内有效，这是这里的边界。
 

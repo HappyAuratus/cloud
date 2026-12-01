@@ -156,6 +156,8 @@ func TestEveryTenantRouteRequiresTenantAccess(t *testing.T) {
 		"DELETE /api/v1/tenants/{tid}/spaces/{sid}/mcp",
 		"POST /api/v2/tenants/{tid}/members",
 		"DELETE /api/v2/tenants/{tid}/members/{uid}",
+		"PATCH /api/v2/tenants/{tid}/members/{uid}",
+		"PATCH /api/v2/tenants/{tid}",
 		"POST /api/v2/tenants/{tid}/invite-links",
 		"GET /api/v2/tenants/{tid}/invite-links",
 		"DELETE /api/v2/tenants/{tid}/invite-links/{id}",

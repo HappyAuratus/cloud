@@ -136,3 +136,15 @@ func databaseProfile(methods loginMethods) string {
 	}
 	return store.ProfileDeployment
 }
+
+// parseSelfServeTeams reads V2_SELF_SERVE_TEAMS: unset means on, the default; only "true" and
+// "false" are accepted otherwise, so a typo cannot silently open or close team creation.
+func parseSelfServeTeams(value string) (bool, error) {
+	switch value {
+	case "", "true":
+		return true, nil
+	case "false":
+		return false, nil
+	}
+	return false, fmt.Errorf("V2_SELF_SERVE_TEAMS must be true or false, got %q", value)
+}

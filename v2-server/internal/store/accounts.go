@@ -11,9 +11,11 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// SeedUsers applies the startup preset idempotently: each listed account is created, or has its
-// display name and role refreshed, inside the demo team. Accounts missing from the file are left
-// alone, so an owner's invitation survives a restart with an older file.
+// SeedUsers applies the startup preset idempotently: an account listed for the first time is
+// created inside the demo team with its preset role; an account that already exists only has its
+// display name refreshed, so leaving the team or a role change survives a restart (self-serve teams
+// D3). Accounts missing from the file are left alone, so an owner's invitation survives a restart
+// with an older file.
 func (s *Store) SeedUsers(ctx context.Context, p Preset) error {
 	for _, u := range p.Users {
 		if _, e := s.UpsertUser(ctx, u); e != nil {
@@ -119,7 +121,9 @@ func (s *Store) EndDeletedSquadMembers(ctx context.Context) error {
 	})
 }
 
-// UpsertUser creates or updates one account and its demo-team membership, returning the user id.
+// UpsertUser creates or updates one account, returning the user id. Only the write that creates
+// the account seats it in the demo team with the given role; later writes refresh nothing but the
+// display name, so the preset seats an account once and never undoes leaving or a role change.
 // It is the write behind both the startup preset and the test fixtures; browsers never reach it.
 // A soft-deleted account is never resurrected: listing it again refreshes nothing but its name, and
 // it gets no starter catalog, because login and invitation both refuse a deleted address.
@@ -132,27 +136,25 @@ func (s *Store) UpsertUser(ctx context.Context, in PresetUser) (string, error) {
 		return "", fmt.Errorf("role %q is not %s or %s", in.Role, RoleOwner, RoleMember)
 	}
 	var userID string
-	var live bool
+	var live, created bool
 	e = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		var tenantID string
-		if e := tx.QueryRow(ctx, `
-			INSERT INTO tenants (name) VALUES ($1)
-			ON CONFLICT (name) DO UPDATE SET name = excluded.name
-			RETURNING id`, DemoTenant).Scan(&tenantID); e != nil {
-			return fmt.Errorf("upsert tenant: %w", e)
+		tenantID, e := ensureDemoTenant(ctx, tx)
+		if e != nil {
+			return e
 		}
+		// xmax is 0 only on a row this statement inserted, so it tells a new account from an update.
 		if e := tx.QueryRow(ctx, `
 			INSERT INTO users (source, subject, display_name) VALUES ($1, $2, $3)
 			ON CONFLICT (source, subject) DO UPDATE SET display_name = excluded.display_name
-			RETURNING id, deleted_at IS NULL`, EmailSource, email, in.DisplayName).Scan(&userID, &live); e != nil {
+			RETURNING id, deleted_at IS NULL, xmax = 0`, EmailSource, email, in.DisplayName).Scan(&userID, &live, &created); e != nil {
 			return fmt.Errorf("upsert user: %w", e)
 		}
-		if !live {
+		if !live || !created {
 			return nil
 		}
 		if _, e := tx.Exec(ctx, `
 			INSERT INTO memberships (tenant_id, user_id, role) VALUES ($1, $2, $3)
-			ON CONFLICT (tenant_id, user_id) DO UPDATE SET role = excluded.role`,
+			ON CONFLICT (tenant_id, user_id) DO NOTHING`,
 			tenantID, userID, in.Role); e != nil {
 			return fmt.Errorf("join tenant: %w", e)
 		}
@@ -180,15 +182,44 @@ func (s *Store) DemoMemberByEmail(ctx context.Context, email string) (User, erro
 		FROM users u
 		JOIN memberships m ON m.user_id = u.id
 		JOIN tenants t ON t.id = m.tenant_id
-		WHERE u.source = $1 AND u.subject = $2 AND t.name = $3
+		WHERE u.source = $1 AND u.subject = $2 AND t.demo
 			AND u.status = 'active' AND u.deleted_at IS NULL AND t.status = 'active'`,
-		EmailSource, email, DemoTenant).
+		EmailSource, email).
 		Scan(&u.ID, &u.DisplayName, &u.Status, &u.Version, &u.CreatedAt, &u.DeletedAt)
 	if errors.Is(e, pgx.ErrNoRows) {
 		return User{}, ErrNotFound
 	}
 	if e != nil {
 		return User{}, fmt.Errorf("look up demo member by email: %w", e)
+	}
+	return u, nil
+}
+
+// DemoBootstrapMember picks the account the startup bootstrap acts as inside the active demo team:
+// the preset account with this email while it is still an active member, otherwise an active owner,
+// otherwise any active member. Presets seed a member only once (self-serve teams D6), so the first
+// preset owner may have handed the team over and left; startup must not depend on that account.
+// ErrNotFound when the demo team is missing, suspended, or has no active member.
+func (s *Store) DemoBootstrapMember(ctx context.Context, email string) (User, error) {
+	email, e := NormalizeEmail(email)
+	if e != nil {
+		return User{}, e
+	}
+	var u User
+	e = s.pool.QueryRow(ctx, `
+		SELECT u.id, u.display_name, u.status, u.version, u.created_at, u.deleted_at
+		FROM users u
+		JOIN memberships m ON m.user_id = u.id
+		JOIN tenants t ON t.id = m.tenant_id
+		WHERE t.demo AND t.status = 'active' AND u.status = 'active' AND u.deleted_at IS NULL
+		ORDER BY (u.source = $1 AND u.subject = $2) DESC, m.role = 'owner' DESC, u.created_at, u.id
+		LIMIT 1`, EmailSource, email).
+		Scan(&u.ID, &u.DisplayName, &u.Status, &u.Version, &u.CreatedAt, &u.DeletedAt)
+	if errors.Is(e, pgx.ErrNoRows) {
+		return User{}, ErrNotFound
+	}
+	if e != nil {
+		return User{}, fmt.Errorf("look up demo bootstrap member: %w", e)
 	}
 	return u, nil
 }

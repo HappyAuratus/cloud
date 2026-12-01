@@ -300,6 +300,76 @@ func TestMigrateUpgradeMatchesFreshBuild(t *testing.T) {
 	}
 }
 
+// Core case 5: upgrading a 0009 database with teams in it to 0010 keeps every team and
+// membership, flags the demo team only outside a deployment database, and lets names repeat.
+func TestSelfServeTeamsMigrationUpgradesExistingData(t *testing.T) {
+	head := embedded(t)
+	known, e := loadMigrations(head)
+	if e != nil {
+		t.Fatal(e)
+	}
+	before := slices.IndexFunc(known, func(m migration) bool { return strings.HasSuffix(m.name, "_self_serve_teams.sql") })
+	if before < 0 {
+		t.Fatal("self-serve teams migration not found")
+	}
+	ctx := context.Background()
+	for _, tc := range []struct {
+		profile  string
+		wantDemo bool
+	}{
+		{"development", true},
+		{"deployment", false},
+		{"", true},
+	} {
+		t.Run("profile_"+tc.profile, func(t *testing.T) {
+			config, _, _ := migrationSchema(t)
+			old, e := openWith(ctx, config, subset(t, head, before, nil))
+			if e != nil {
+				t.Fatal(e)
+			}
+			if tc.profile != "" {
+				if _, e := old.pool.Exec(ctx, `INSERT INTO v2_instance (profile) VALUES ($1)`, tc.profile); e != nil {
+					t.Fatal(e)
+				}
+			}
+			var demo, other, user string
+			if e := old.pool.QueryRow(ctx, `INSERT INTO tenants (name) VALUES ($1) RETURNING id`, DemoTenant).Scan(&demo); e != nil {
+				t.Fatal(e)
+			}
+			if e := old.pool.QueryRow(ctx, `INSERT INTO tenants (name) VALUES ('研发部') RETURNING id`).Scan(&other); e != nil {
+				t.Fatal(e)
+			}
+			if e := old.pool.QueryRow(ctx, `INSERT INTO users (source, subject, display_name) VALUES ('test', 'u', 'U') RETURNING id`).Scan(&user); e != nil {
+				t.Fatal(e)
+			}
+			expected := map[string]Tenant{
+				demo:  {ID: demo, Name: DemoTenant, Status: "active", Role: RoleOwner, Demo: tc.wantDemo},
+				other: {ID: other, Name: "研发部", Status: "active", Role: RoleMember},
+			}
+			for _, team := range expected {
+				if _, e := old.pool.Exec(ctx, `INSERT INTO memberships (tenant_id, user_id, role) VALUES ($1, $2, $3)`, team.ID, user, team.Role); e != nil {
+					t.Fatal(e)
+				}
+			}
+			old.Close()
+
+			s := mustOpen(t, config, head)
+			tenants, e := s.Tenants(ctx, user)
+			if e != nil || len(tenants) != len(expected) {
+				t.Fatalf("tenants after upgrade = %+v %v", tenants, e)
+			}
+			for _, tenant := range tenants {
+				if want, ok := expected[tenant.ID]; !ok || tenant != want {
+					t.Fatalf("tenant after upgrade = %+v, want %+v", tenant, want)
+				}
+			}
+			if _, e := s.pool.Exec(ctx, `INSERT INTO tenants (name) VALUES ($1)`, DemoTenant); e != nil {
+				t.Fatalf("names still unique after upgrade: %v", e)
+			}
+		})
+	}
+}
+
 func TestLoadMigrationsRejectsInvalidSets(t *testing.T) {
 	file := func(sql string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(sql)} }
 	for _, tc := range []struct {

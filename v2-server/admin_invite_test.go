@@ -98,4 +98,69 @@ func TestAdminInviteChecksConfigurationFirst(t *testing.T) {
 	if err := adminInvite([]string{"-db", "invalid database URL", "extra"}, &bytes.Buffer{}); err == nil {
 		t.Fatal("stray argument accepted")
 	}
+	for _, flag := range []string{"-team", "-team-id"} {
+		if err := adminInvite([]string{"-db", "invalid database URL", flag, "  "}, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "is blank") {
+			t.Fatalf("blank %s = %v", flag, err)
+		}
+	}
+}
+
+// Team names repeat, so admin-invite names a team by id; -list shows ids and active owners, and a
+// name shared by several teams is refused with the candidates (self-serve teams D4, D7).
+func TestAdminInviteNamesATeamByID(t *testing.T) {
+	db := adminInviteDatabase(t)
+	t.Setenv("V2_LOGIN", "email")
+	t.Setenv("V2_PUBLIC_URL", "")
+	var out bytes.Buffer
+	if err := adminInvite([]string{"-db", db, "-list"}, &out); err != nil || !strings.Contains(out.String(), "No workspace") {
+		t.Fatalf("empty list = %v %q", err, out.String())
+	}
+	for range 2 {
+		out.Reset()
+		if err := adminInvite([]string{"-db", db, "-team", "研发部"}, &out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The second run found the one team by its name instead of creating another.
+	out.Reset()
+	if err := adminInvite([]string{"-db", db, "-list"}, &out); err != nil || strings.Count(out.String(), "研发部") != 1 || !strings.Contains(out.String(), "owners=0") {
+		t.Fatalf("list = %v %q", err, out.String())
+	}
+	id := strings.Fields(out.String())[0]
+
+	// A second team with the same name, as a user could create it, makes the name ambiguous.
+	conn, err := pgx.Connect(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(context.Background())
+	if _, err := conn.Exec(t.Context(), `INSERT INTO tenants (name) VALUES ('研发部')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := adminInvite([]string{"-db", db, "-team", "研发部"}, &out); err == nil || !strings.Contains(err.Error(), "-team-id") || !strings.Contains(err.Error(), id) {
+		t.Fatalf("ambiguous name = %v", err)
+	}
+	out.Reset()
+	if err := adminInvite([]string{"-db", db, "-team-id", id}, &out); err != nil || ownerLink.FindStringSubmatch(out.String()) == nil {
+		t.Fatalf("by id = %v %q", err, out.String())
+	}
+	if err := adminInvite([]string{"-db", db, "-team-id", "00000000-0000-0000-0000-000000000000"}, &out); err == nil || !strings.Contains(err.Error(), "-list") {
+		t.Fatalf("unknown id = %v", err)
+	}
+	if err := adminInvite([]string{"-db", db, "-team", "x", "-team-id", id}, &out); err == nil {
+		t.Fatal("-team with -team-id accepted")
+	}
+}
+
+func TestSelfServeTeamsSetting(t *testing.T) {
+	for value, want := range map[string]bool{"": true, "true": true, "false": false} {
+		if got, err := parseSelfServeTeams(value); err != nil || got != want {
+			t.Fatalf("%q = %v %v", value, got, err)
+		}
+	}
+	for _, bad := range []string{"1", "yes", "False", " true"} {
+		if _, err := parseSelfServeTeams(bad); err == nil {
+			t.Fatalf("%q accepted", bad)
+		}
+	}
 }

@@ -98,17 +98,29 @@ would receive demo data and passwordless login). To change, create a new databas
 
 ## First administrator
 
-A deployment database has no accounts. On the Cloud host, with the same environment as the service, run (`V2_LOGIN=huawei-idaas` is required: its first run fixes the database profile):
+`V2_SELF_SERVE_TEAMS` is on by default, so a deployment needs no command. The first employee to sign in with their Huawei account clicks
+"新建团队" on the "not in a team yet" page and becomes that team's administrator, who then generates member links in Settings → Squads →
+成员与邀请. Others can create their own teams too. To keep employees from creating teams, set `V2_SELF_SERVE_TEAMS=false`; teams are
+then created with the command below.
+
+> The "新建团队" entry and the "接任管理员" choice on an owner link ship with frontend-v2 separately. Until then the backend route
+> (`POST /api/v2/tenants`) works but the pages have no entry to it, so invite the first administrator with `admin-invite` below.
+
+`admin-invite` recovers an administrator (for example when a team's administrators have all left or been disabled) and creates teams
+while the switch is off. Run it on the Cloud host with the same environment as the service (`V2_LOGIN=huawei-idaas` is required: its
+first run fixes the database profile):
 
 ```sh
-./bin/cloud admin-invite -team <team name>
+./bin/cloud admin-invite -list               # every team with its id, name and number of active administrators
+./bin/cloud admin-invite -team-id <team id>  # an administrator link into that team
+./bin/cloud admin-invite -team <team name>   # creates a team while the switch is off (or uses the one team with that name)
 ```
 
-It connects to the database, makes sure the team exists, writes a one-time administrator invitation valid for 24 hours, prints it
-(`<V2_PUBLIC_URL>/invite/<token>`) and exits without starting the server. The first person to open it, sign in with their Huawei
-account and click 加入 becomes the administrator, who then generates member links in Settings → Squads → 成员与邀请. `-team` may
-be omitted when exactly one team exists. Use the same command to recover when the only administrator has left. No HTTP route can
-create an administrator link. Like a server start, it first applies any pending database migrations, so run it with the
+It connects to the database, writes a one-time administrator invitation valid for 24 hours, prints it (`<V2_PUBLIC_URL>/invite/<token>`)
+and exits without starting the server. Team names can repeat, so recovery names a team by the id `-list` prints; `-team` refuses a name
+several teams share and lists them. Whoever opens the link, signs in with a Huawei account and clicks 加入 becomes the administrator; a
+current member of that team is offered "接任管理员" instead and becomes one after confirming. Both flags may be omitted when exactly one
+team exists. No HTTP route can create an administrator link. Like a server start, it first applies any pending database migrations, so run it with the
 same build as the server; after an upgrade, its first run upgrades the schema too.
 
 Install enterprise CAs in the host system trust store using your distribution's enterprise process.
