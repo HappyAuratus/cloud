@@ -1,9 +1,13 @@
 package store_test
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/wanglongan587/cloud/v2-server/internal/store"
 )
@@ -74,6 +78,35 @@ func TestCreateTeamIsIdempotentPerKey(t *testing.T) {
 	}
 	if n := f.count(t, `SELECT count(*) FROM memberships WHERE user_id = $1`, user); n != 1 {
 		t.Fatalf("memberships = %d", n)
+	}
+}
+
+// Retries of one key racing each other create one team and all get it back.
+func TestConcurrentRetriesOfOneKeyCreateOneTeam(t *testing.T) {
+	f := newSquadFixture(t)
+	user := f.outsider(t, "user")
+	const n = 8
+	teams := make([]store.Tenant, n)
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			teams[i], errs[i] = f.store.CreateTeam(f.ctx, user, "研发部", "same-key")
+		}()
+	}
+	close(start)
+	wg.Wait()
+	for i := range n {
+		if errs[i] != nil || teams[i].ID != teams[0].ID {
+			t.Fatalf("retry %d = %+v %v, want %+v", i, teams[i], errs[i], teams[0])
+		}
+	}
+	if c := f.count(t, `SELECT count(*) FROM memberships WHERE user_id = $1`, user); c != 1 {
+		t.Fatalf("teams created = %d", c)
 	}
 }
 
@@ -298,6 +331,164 @@ func TestRecoveredOwnerKeepsTheTeamManaged(t *testing.T) {
 	}
 	if e := f.store.RemoveMember(f.ctx, team.ID, heir); e != nil || f.member(t, team.ID, heir) != "" {
 		t.Fatalf("leave with another owner = %v", e)
+	}
+}
+
+// While a team has no owner who can sign in, nobody may leave it: the member who would take over
+// through admin-invite recovery must still be there. Once recovered, members leave as usual (D3).
+func TestNobodyLeavesATeamWithoutAnActiveOwner(t *testing.T) {
+	f := newSquadFixture(t)
+	gone := f.outsider(t, "gone")
+	team, e := f.store.CreateTeam(f.ctx, gone, "团队", "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	heir, leaver := f.outsider(t, "heir"), f.outsider(t, "leaver")
+	for _, u := range []string{heir, leaver} {
+		if _, e := f.db.Exec(f.ctx, `INSERT INTO memberships (tenant_id, user_id, role) VALUES ($1, $2, 'member')`, team.ID, u); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if _, e := f.db.Exec(f.ctx, `UPDATE users SET status = 'disabled' WHERE id = $1`, gone); e != nil {
+		t.Fatal(e)
+	}
+	if e := f.store.RemoveMember(f.ctx, team.ID, leaver); !errors.Is(e, store.ErrLastOwner) || f.member(t, team.ID, leaver) != store.RoleMember {
+		t.Fatalf("leave before recovery = %v", e)
+	}
+	token, e := f.store.CreateOwnerInvite(f.ctx, team.ID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e := f.store.AcceptInvite(f.ctx, token, heir); e != nil {
+		t.Fatal(e)
+	}
+	if e := f.store.RemoveMember(f.ctx, team.ID, leaver); e != nil || f.member(t, team.ID, leaver) != "" {
+		t.Fatalf("leave after recovery = %v", e)
+	}
+}
+
+// waitForLockWait returns once another session waits on tx's row lock, or fails when done closes
+// first (the other session did not wait at all).
+func waitForLockWait(t *testing.T, ctx context.Context, tx pgx.Tx, done <-chan struct{}) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		select {
+		case <-done:
+			t.Fatal("the other session finished without waiting on the uncommitted change")
+		default:
+		}
+		var waiting int
+		if e := tx.QueryRow(ctx, `
+			SELECT count(*) FROM pg_locks
+			WHERE NOT granted AND locktype = 'transactionid'
+				AND transactionid::text = (txid_current() % 4294967296)::text`).Scan(&waiting); e != nil {
+			t.Fatal(e)
+		}
+		if waiting > 0 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("the other session never waited on the uncommitted change")
+}
+
+// A member confirming an owner link while their membership is being deleted still ends up an
+// owner: the takeover's UPDATE waits for the delete, finds no row, and the link admits them anew in
+// the same transaction that uses it up.
+func TestOwnerLinkTakeoverSurvivesAConcurrentLeave(t *testing.T) {
+	f := newSquadFixture(t)
+	owner := f.outsider(t, "owner")
+	team, e := f.store.CreateTeam(f.ctx, owner, "团队", "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	member := f.outsider(t, "member")
+	if _, e := f.db.Exec(f.ctx, `INSERT INTO memberships (tenant_id, user_id, role) VALUES ($1, $2, 'member')`, team.ID, member); e != nil {
+		t.Fatal(e)
+	}
+	token, e := f.store.CreateOwnerInvite(f.ctx, team.ID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	leave, e := f.db.Begin(f.ctx)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer leave.Rollback(f.ctx)
+	if _, e := leave.Exec(f.ctx, `DELETE FROM memberships WHERE tenant_id = $1 AND user_id = $2`, team.ID, member); e != nil {
+		t.Fatal(e)
+	}
+	done := make(chan struct{})
+	var accepted error
+	go func() {
+		defer close(done)
+		_, accepted = f.store.AcceptInvite(f.ctx, token, member)
+	}()
+	waitForLockWait(t, f.ctx, leave, done)
+	if e := leave.Commit(f.ctx); e != nil {
+		t.Fatal(e)
+	}
+	<-done
+	if accepted != nil || f.member(t, team.ID, member) != store.RoleOwner {
+		t.Fatalf("takeover across a concurrent leave = %v, role %q", accepted, f.member(t, team.ID, member))
+	}
+	if n := f.count(t, `SELECT count(*) FROM v2_invite_links WHERE tenant_id = $1 AND role = 'owner' AND used_by = $2`, team.ID, member); n != 1 {
+		t.Fatalf("used owner links = %d", n)
+	}
+}
+
+// An owner leaving or stepping down waits for another owner's uncommitted leave or demotion and
+// then sees it: two owners cannot both go and leave the team without one (D3).
+func TestOwnerChangesWaitForEachOther(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change string
+		act    func(f *squadFixture, team, user string) error
+	}{
+		{"leave after leave", `DELETE FROM memberships WHERE tenant_id = $1 AND user_id = $2`,
+			func(f *squadFixture, team, user string) error { return f.store.RemoveMember(f.ctx, team, user) }},
+		{"leave after demotion", `UPDATE memberships SET role = 'member' WHERE tenant_id = $1 AND user_id = $2`,
+			func(f *squadFixture, team, user string) error { return f.store.RemoveMember(f.ctx, team, user) }},
+		{"demotion after leave", `DELETE FROM memberships WHERE tenant_id = $1 AND user_id = $2`,
+			func(f *squadFixture, team, user string) error {
+				return f.store.SetMemberRole(f.ctx, team, user, store.RoleMember)
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSquadFixture(t)
+			a := f.outsider(t, "a")
+			team, e := f.store.CreateTeam(f.ctx, a, "团队", "")
+			if e != nil {
+				t.Fatal(e)
+			}
+			b := f.outsider(t, "b")
+			if _, e := f.db.Exec(f.ctx, `INSERT INTO memberships (tenant_id, user_id, role) VALUES ($1, $2, 'owner')`, team.ID, b); e != nil {
+				t.Fatal(e)
+			}
+			other, e := f.db.Begin(f.ctx)
+			if e != nil {
+				t.Fatal(e)
+			}
+			defer other.Rollback(f.ctx)
+			if _, e := other.Exec(f.ctx, tc.change, team.ID, b); e != nil {
+				t.Fatal(e)
+			}
+			done := make(chan struct{})
+			var got error
+			go func() {
+				defer close(done)
+				got = tc.act(f, team.ID, a)
+			}()
+			waitForLockWait(t, f.ctx, other, done)
+			if e := other.Commit(f.ctx); e != nil {
+				t.Fatal(e)
+			}
+			<-done
+			if !errors.Is(got, store.ErrLastOwner) || f.member(t, team.ID, a) != store.RoleOwner {
+				t.Fatalf("second owner change = %v, role %q", got, f.member(t, team.ID, a))
+			}
+		})
 	}
 }
 

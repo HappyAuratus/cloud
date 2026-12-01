@@ -323,14 +323,17 @@ func (s *Store) AcceptInvite(ctx context.Context, token, user string) (string, e
 
 // RemoveMember ends one person's membership of the workspace: the membership row goes and their
 // live squad memberships in this workspace end, keeping history; the account stays and can still
-// sign in. The last owner cannot be removed. Unknown members are ErrNotFound.
+// sign in. It is ErrLastOwner when the team would be left without an owner who can sign in, or
+// already has none. Unknown members are ErrNotFound.
 func (s *Store) RemoveMember(ctx context.Context, tenant, user string) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		owners, _, active, e := lockOwners(ctx, tx, tenant, user)
 		if e != nil {
 			return e
 		}
-		if active && owners == 1 {
+		// A team whose owners can no longer sign in keeps its members until admin-invite recovery
+		// gives it an active owner again; otherwise nobody would be left to recover (D3).
+		if owners == 0 || (active && owners == 1) {
 			return ErrLastOwner
 		}
 		if _, e := tx.Exec(ctx, `DELETE FROM memberships WHERE tenant_id = $1 AND user_id = $2`, tenant, user); e != nil {
