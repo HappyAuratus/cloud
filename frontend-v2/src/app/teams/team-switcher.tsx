@@ -20,6 +20,7 @@ export function TeamSwitcher() {
   const tenants = useMyTenants()
   const selfServe = useSelfServeTeams()
   const [creating, setCreating] = useState(false)
+  const [creatingBusy, setCreatingBusy] = useState(false)
   const [leaving, setLeaving] = useState(false)
   const items = tenants.data?.items ?? []
   const current = items[0]
@@ -65,13 +66,13 @@ export function TeamSwitcher() {
       </DropdownMenuContent>
     </DropdownMenu>
 
-    <Dialog open={creating} onOpenChange={setCreating}>
+    <Dialog open={creating} onOpenChange={(open) => { if (!creatingBusy) setCreating(open) }}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>新建团队</DialogTitle>
           <DialogDescription>团队之间的项目、任务和成员互相独立。</DialogDescription>
         </DialogHeader>
-        <CreateTeamForm onCancel={() => setCreating(false)} />
+        <CreateTeamForm onCancel={() => setCreating(false)} onBusyChange={setCreatingBusy} />
       </DialogContent>
     </Dialog>
 
@@ -79,7 +80,7 @@ export function TeamSwitcher() {
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>退出「{current.name}」？</AlertDialogTitle>
-          <AlertDialogDescription>退出后你看不到这个团队，你在里面的记录保留；要回来需要管理员的邀请链接。</AlertDialogDescription>
+          <AlertDialogDescription>退出后你看不到这个团队，你在里面的记录保留。要重新加入，请联系团队管理员邀请你。</AlertDialogDescription>
         </AlertDialogHeader>
         {leave.isError && <p role="alert" className="text-sm text-destructive">
           {codeOf(leave.error) !== 'last_owner'

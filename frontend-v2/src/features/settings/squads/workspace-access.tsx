@@ -83,7 +83,10 @@ export function WorkspaceAccess({ tenantId, userId, squads }: {
   const open = (links.data?.items ?? []).filter((l) => !l.usedAt)
   const used = (links.data?.items ?? []).filter((l) => l.usedAt)
   const members = roster.data?.items ?? []
-  const owners = members.filter((m) => m.role === 'owner').length
+  // Like the server, only owners who can still sign in keep the team managed; a disabled owner
+  // can be demoted or removed freely.
+  const activeOwner = (m: (typeof members)[number]) => m.role === 'owner' && m.status === 'active'
+  const owners = members.filter(activeOwner).length
 
   return <div className="mc-picker">
     <div className="mc-picker-scroll">
@@ -92,7 +95,7 @@ export function WorkspaceAccess({ tenantId, userId, squads }: {
         <form className="flex flex-wrap items-end gap-3" onSubmit={(e) => { e.preventDefault(); if (name.trim() && name.trim() !== teamName) rename.mutate() }}>
           <Field className="min-w-48 flex-1">
             <FieldLabel htmlFor="team-name">名称</FieldLabel>
-            <Input id="team-name" maxLength={64} value={name} onChange={(e) => setDraftName(e.target.value)} />
+            <Input id="team-name" maxLength={64} value={name} disabled={rename.isPending} onChange={(e) => setDraftName(e.target.value)} />
           </Field>
           <Button type="submit" variant="outline" disabled={rename.isPending || !name.trim() || name.trim() === teamName}>保存</Button>
         </form>
@@ -151,7 +154,7 @@ export function WorkspaceAccess({ tenantId, userId, squads }: {
       <section className="mc-section" aria-label="工作区成员">
         <h3>成员</h3>
         {roster.isLoading ? <p role="status">正在加载…</p> : <ul className="flex flex-col gap-2">{members.map((m) => {
-          const lastOwner = m.role === 'owner' && owners <= 1
+          const lastOwner = activeOwner(m) && owners <= 1
           return <li key={m.userId} className="flex items-center justify-between gap-3 text-sm">
             <span>{m.displayName} <span className="text-muted-foreground">{ROLE_LABELS[m.role] ?? m.role}</span></span>
             <span className="flex items-center gap-2">

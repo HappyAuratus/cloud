@@ -146,6 +146,24 @@ describe('WorkspaceAccess', () => {
     for (const b of within(roster).getAllByRole('button', { name: '设为成员' })) expect(b).toBeEnabled()
   })
 
+  it('counts only owners who can sign in, like the server', async () => {
+    const seen: string[] = []
+    serve({
+      links: [],
+      members: [
+        { userId: me, displayName: '演示用户', role: 'owner' },
+        { userId: alice, displayName: 'Alice', role: 'owner', status: 'disabled' } as never,
+      ],
+    }, seen)
+    renderSettingsPage(<WorkspaceAccess tenantId={tenantId} userId={me} squads={squads} />, '/settings/squads')
+    const roster = await screen.findByRole('region', { name: '工作区成员' })
+    const rows = await within(roster).findAllByRole('listitem')
+    // The signed-in owner is the only active one: they cannot step down; the disabled owner can go.
+    expect(within(rows[0]).getByRole('button', { name: '设为成员' })).toBeDisabled()
+    expect(within(rows[1]).getByRole('button', { name: '设为成员' })).toBeEnabled()
+    expect(within(rows[1]).getByRole('button', { name: '移出' })).toBeEnabled()
+  })
+
   it('renames the team', async () => {
     const user = userEvent.setup()
     const seen: string[] = []
