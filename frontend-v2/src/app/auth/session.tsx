@@ -7,6 +7,7 @@ import { statusOf } from '@/lib/api-client'
 import { LoginScreen } from './login-screen'
 import { rememberAuthIdentity, subscribeAuthIdentity } from './sync'
 import { UserContext } from './user'
+import { setTenantAccount } from './current-tenant'
 
 /**
  * Renders its children only for a signed-in user. `GET /api/v1/me` is the single source of truth,
@@ -42,7 +43,11 @@ export function SessionGate({ children }: { children: ReactNode }) {
       </Centered>
     )
   }
-  return <UserContext.Provider value={me.data}>{children}</UserContext.Provider>
+  // Before any page below reads its teams: which team opens is remembered per account.
+  setTenantAccount(me.data.id)
+  // Keyed by the account: when another tab signs in as someone else, every page mounts afresh for
+  // the new account, so none keeps acting on the team the previous one had open.
+  return <UserContext.Provider key={me.data.id} value={me.data}>{children}</UserContext.Provider>
 }
 
 function Centered({ children }: { children: ReactNode }) {

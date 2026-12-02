@@ -1,10 +1,10 @@
-import { useGetApiV1MeTenants } from '@/api/me/me'
+import { useMyTenants } from '@/app/auth/current-tenant'
 import { useUser } from '@/app/auth/user'
 import { statusOf } from '@/lib/api-client'
 
 export function useAnalysisScope() {
   const user = useUser()
-  const tenants = useGetApiV1MeTenants()
+  const tenants = useMyTenants()
   return {
     user: user.id,
     tenant: tenants.data?.items[0]?.id ?? '',

@@ -1,14 +1,14 @@
 import { useEffect, useMemo } from 'react'
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useGetApiV1MeTenants } from '@/api/me/me'
+import { useMyTenants } from '@/app/auth/current-tenant'
 import { isAgentRunning } from './task-views'
 import { listMySquadTasks, listPendingMentions, listTaskDecompositions, listTasks, type PendingMention } from './tasks-api/generated'
 import { getSquad, listSquads } from '@/lib/squads-api/generated'
 import type { SquadTasks } from './task-views'
 
-/** The caller's workspace: v2 signs everyone into one team, so it is the first membership. */
+/** The caller's current workspace, which useMyTenants puts first. */
 export function useWorkspace() {
-  const tenants = useGetApiV1MeTenants()
+  const tenants = useMyTenants()
   const current = tenants.data?.items[0]
   return { tenantId: current?.id ?? '', role: current?.role, isLoading: tenants.isLoading, isError: tenants.isError }
 }

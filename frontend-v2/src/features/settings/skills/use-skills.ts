@@ -1,6 +1,6 @@
 import { isAxiosError } from 'axios'
 import { useQueryClient } from '@tanstack/react-query'
-import { useGetApiV1MeTenants } from '@/api/me/me'
+import { useMyTenants } from '@/app/auth/current-tenant'
 import {
   getListSkillsQueryKey,
   useCreateSkill,
@@ -52,7 +52,7 @@ export function isSkillNameConflict(error: unknown) {
  * workspace the session belongs to; market packages continue through the marketplace hook.
  */
 export function useUserSkills() {
-  const tenants = useGetApiV1MeTenants()
+  const tenants = useMyTenants()
   const tenantId = tenants.data?.items?.[0]?.id ?? ''
   const client = useQueryClient()
   const query = useListSkills(tenantId, {

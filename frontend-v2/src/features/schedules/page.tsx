@@ -2,7 +2,7 @@ import { listTasks } from '../collaboration/tasks-api/generated'
 import { useUser } from '@/app/auth/user'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useGetApiV1MeTenants } from '@/api/me/me'
+import { useMyTenants } from '@/app/auth/current-tenant'
 import { statusOf } from '@/lib/api-client'
 import { listScheduleConfigs, createScheduleConfig, updateScheduleConfig, setScheduleConfigEnabled, getScheduleResources } from '@/lib/schedules-api/generated'
 import { CalendarClock, Check, ChevronRight, Clock3, FlaskConical, Plus, Search, SlidersHorizontal } from 'lucide-react'
@@ -28,7 +28,7 @@ export default function Page() {
 }
 
 function SchedulePageContext() {
-  const tenants = useGetApiV1MeTenants()
+  const tenants = useMyTenants()
   const user = useUser()
   const tenantId = tenants.data?.items[0]?.id ?? ''
   const scope = `${user.id}:${tenantId}`

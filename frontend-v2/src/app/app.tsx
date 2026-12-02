@@ -8,11 +8,14 @@ const queryClient = new QueryClient()
 /** Providers shared by every page; the router decides which feature renders. */
 export function App({
   router,
+  client = queryClient,
 }: {
   router: ReturnType<typeof createBrowserRouter>
+  /** Tests pass their own so no cached query carries over from another test. */
+  client?: QueryClient
 }) {
   return (
-    <QueryClientProvider client={queryClient}>
+    <QueryClientProvider client={client}>
       {/* createRoot cannot execute the library's SSR bootstrap. main.tsx initializes before mount. */}
       <ThemeProvider
         attribute="class"

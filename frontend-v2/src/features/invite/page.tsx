@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { codeOf, statusOf } from '@/lib/api-client'
 import { acceptInvite, previewInvite } from '@/features/settings/api/generated'
 import { SignOutButton } from '@/app/auth/sign-out-button'
+import { rememberTenant } from '@/app/auth/current-tenant'
 
 const UNAVAILABLE = '链接已失效，请联系管理员重新生成。'
 
@@ -12,7 +13,9 @@ const UNAVAILABLE = '链接已失效，请联系管理员重新生成。'
  * `/invite/<token>`: where an invitation link lands. Opening it only previews the workspace; joining
  * is the 「加入」 button, a same-origin POST. The session gate around it has already signed the
  * visitor in, returning here afterwards. A member who opens a link just goes in, and the link stays
- * unused for whoever it was meant for.
+ * unused for whoever it was meant for, except an owner link offered to a member who is not an owner:
+ * confirming 「接任管理员」 makes them an owner and uses the link up (self-serve teams D4). Whichever
+ * team the visitor enters becomes the one the app opens.
  */
 export default function InvitePage() {
   const { token = '' } = useParams()
@@ -26,6 +29,7 @@ export default function InvitePage() {
     gcTime: 0,
   })
   const enter = async () => {
+    if (preview.data) rememberTenant(preview.data.tenant.id)
     // Membership is re-read on every request, so the shell sees the workspace once its queries refetch.
     await client.resetQueries()
     navigate('/', { replace: true })
@@ -40,9 +44,20 @@ export default function InvitePage() {
       {statusOf(preview.error) === 404 ? '邀请链接无效，请检查链接是否完整。' : '无法读取邀请，请稍后重试。'}
     </p>
   } else {
-    const { tenant, squad, role, state, alreadyMember } = preview.data
+    const { tenant, squad, role, state, alreadyMember, canTakeOver } = preview.data
     const target = <>「{tenant.name}」{squad && <>的小队「{squad.name}」</>}</>
-    if (alreadyMember) {
+    if (canTakeOver) {
+      body = <>
+        <p>你已经是 {target} 的成员。这是一条管理员链接，确认后你会成为这个团队的管理员，链接随即失效。</p>
+        <div className="flex gap-2">
+          <Button disabled={join.isPending} onClick={() => join.mutate()}>接任管理员</Button>
+          <Button variant="outline" disabled={join.isPending} onClick={() => void enter()}>只进入团队</Button>
+        </div>
+        {join.isError && <p role="alert" className="text-sm text-destructive">
+          {codeOf(join.error) === 'invite_unavailable' ? UNAVAILABLE : '接任失败，请重试。'}
+        </p>}
+      </>
+    } else if (alreadyMember) {
       body = <>
         <p>你已经是 {target} 的成员。</p>
         <Button onClick={() => void enter()}>进入团队</Button>

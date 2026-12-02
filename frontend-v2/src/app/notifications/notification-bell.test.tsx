@@ -1,5 +1,5 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react'
-import { focusManager } from '@tanstack/react-query'
+import { QueryClient, focusManager } from '@tanstack/react-query'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter } from 'react-router'
 import { beforeEach, describe, expect, it } from 'vitest'
@@ -10,7 +10,7 @@ import { routes } from '../routes'
 import { notificationText } from './notification-text'
 
 const tenantId = '00000000-0000-4000-8000-0000000000aa'
-// The app's query cache outlives a test; a test that needs a cold inbox uses another workspace.
+// A test that needs a cold inbox uses another workspace.
 let workspace = tenantId
 const inboxOf = (tid: string) => `/api/v2/tenants/${tid}/notifications`
 
@@ -73,7 +73,9 @@ describe('notification bell', () => {
 
   const renderAt = (path: string) => {
     const router = createMemoryRouter(routes, { initialEntries: [path] })
-    render(<App router={router} />)
+    // Each test is its own page load, with its own cache: the shell reloads when the current team
+    // changes under it, which a cache shared across tests' workspaces would look like.
+    render(<App router={router} client={new QueryClient()} />)
     return router
   }
 

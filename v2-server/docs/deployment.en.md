@@ -103,9 +103,6 @@ would receive demo data and passwordless login). To change, create a new databas
 成员与邀请. Others can create their own teams too. To keep employees from creating teams, set `V2_SELF_SERVE_TEAMS=false`; teams are
 then created with the command below.
 
-> The "新建团队" entry and the "接任管理员" choice on an owner link ship with frontend-v2 separately. Until then the backend route
-> (`POST /api/v2/tenants`) works but the pages have no entry to it, so invite the first administrator with `admin-invite` below.
-
 `admin-invite` recovers an administrator (for example when a team's administrators have all left or been disabled) and creates teams
 while the switch is off. Run it on the Cloud host with the same environment as the service (`V2_LOGIN=huawei-idaas` is required: its
 first run fixes the database profile):

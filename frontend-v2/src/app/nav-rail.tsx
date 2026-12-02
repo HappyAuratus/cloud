@@ -5,12 +5,14 @@ import { cn } from '@/lib/utils'
 import { UserMenu } from './auth/user-menu'
 import { features } from './features'
 import { NotificationBell } from './notifications/notification-bell'
+import { TeamSwitcher } from './teams/team-switcher'
 
 /** The narrow icon column on the far left: one icon per feature page. */
 export function NavRail() {
   return (
     <nav aria-label="主导航" className="flex w-13 shrink-0 flex-col items-center gap-1.5 border-r border-sidebar-border bg-sidebar py-3">
       <OraMark className="mb-2.5 size-8 shadow-sm dark:ring-1 dark:ring-white/10" />
+      <TeamSwitcher />
       {features.map((f) => (
         <Tooltip key={f.path}>
           <TooltipTrigger

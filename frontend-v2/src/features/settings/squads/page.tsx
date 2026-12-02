@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router'
 import { Plus, UserPlus, Users } from 'lucide-react'
 import type { MemberListItem, SpacePlugin } from '@/api/generated.schemas'
-import { useGetApiV1MeTenants } from '@/api/me/me'
+import { useMyTenants } from '@/app/auth/current-tenant'
 import { useUser } from '@/app/auth/user'
 import { useEmailLogin } from '@/lib/deploy-mode'
 import { Button } from '@/components/ui/button'
@@ -30,8 +30,8 @@ type Panel = { kind: 'create' } | { kind: 'access' } | { kind: 'detail'; id: str
  */
 export default function SquadsPage() {
   const me = useUser()
-  // v2 signs everyone into one team, so the workspace is the first membership.
-  const tenants = useGetApiV1MeTenants()
+  // The current team comes first (see useMyTenants).
+  const tenants = useMyTenants()
   const workspace = tenants.data?.items[0]
   const tenantId = workspace?.id ?? ''
   const workspaceRole = workspace?.role
@@ -151,7 +151,8 @@ export default function SquadsPage() {
       <SquadForm submitLabel="创建小队" saving={create.isPending} error={error} onSave={draft => create.mutate(draft)} onCancel={close} />
     </PanelDialog>}
 
-    {panel?.kind === 'access' && <PanelDialog icon={<UserPlus size={14} />} eyebrow="工作区" title="成员与邀请" subtitle="用一次性链接邀请新成员，管理未使用的链接，或把成员移出工作区。" onClose={close}>
+    {/* Stepping down closes it: what it offers is the owner's. */}
+    {panel?.kind === 'access' && workspaceRole === 'owner' && <PanelDialog icon={<UserPlus size={14} />} eyebrow="工作区" title="成员与邀请" subtitle="用一次性链接邀请新成员，管理未使用的链接，或把成员移出工作区。" onClose={close}>
       <WorkspaceAccess tenantId={tenantId} userId={me.id} squads={items} />
     </PanelDialog>}
 

@@ -36,3 +36,13 @@ export function useEmailLogin() {
   })
   return !isDeployedProviders(query.data?.providers)
 }
+
+/** Whether this server lets any signed-in user create a team; unknown answers hide the entry. */
+export function useSelfServeTeams() {
+  const query = useQuery({
+    queryKey: ['auth', 'providers'],
+    queryFn: getProviders,
+    retry: false,
+  })
+  return query.data?.selfServeTeams === true
+}

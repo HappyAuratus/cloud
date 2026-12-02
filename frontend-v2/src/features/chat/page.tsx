@@ -1,7 +1,7 @@
 import { SquarePenIcon } from 'lucide-react'
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useSearchParams } from 'react-router'
-import { useGetApiV1MeTenants } from '@/api/me/me'
+import { useMyTenants } from '@/app/auth/current-tenant'
 import { useUser } from '@/app/auth/user'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -42,7 +42,7 @@ export default function Page() {
   const user = useUser()
   const session = useChatStore((s) => s.sessions.find((x) => x.id === s.selectedId))
   const runId = useChatStore((s) => s.selectedRunId)
-  const tenants = useGetApiV1MeTenants()
+  const tenants = useMyTenants()
   const tenantId = tenants.data?.items[0]?.id
   const connected = useChatStore((s) => !!tenantId && s.tenantId === tenantId && s.userId === user.id)
   const [params, setParams] = useSearchParams()
