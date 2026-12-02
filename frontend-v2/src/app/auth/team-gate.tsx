@@ -1,8 +1,8 @@
-import type { ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { OraMark } from '@/components/ora-mark'
 import { useEmailLogin, useSelfServeTeams } from '@/lib/deploy-mode'
 import { CreateTeamForm } from '@/app/teams/create-team-form'
-import { useMyTenants } from './current-tenant'
+import { navigation, useMyTenants } from './current-tenant'
 import { SignOutButton } from './sign-out-button'
 
 /**
@@ -12,11 +12,22 @@ import { SignOutButton } from './sign-out-button'
  * besides, it says how to be let in: an invitation link on a deployment, an email invitation where
  * the email login runs (which has no member links). While the memberships load, or if they fail, the
  * shell renders as before and its pages report their own state.
+ *
+ * The current team is fixed for the page load (see pinCurrent). If the user loses it while the app
+ * is open, for instance an owner removes them, the app reloads into the next team so no page keeps
+ * the old team's state.
  */
 export function TeamGate({ children }: { children: ReactNode }) {
   const tenants = useMyTenants()
   const selfServe = useSelfServeTeams()
   const emailLogin = useEmailLogin()
+  const current = tenants.data?.items[0]?.id
+  const shown = useRef<string>(undefined)
+  useEffect(() => {
+    if (!current) return
+    if (shown.current && shown.current !== current) navigation.assign('/')
+    shown.current = current
+  }, [current])
   if (tenants.data && tenants.data.items.length === 0) {
     const join = emailLogin
       ? '要加入已有团队，请联系团队管理员按邮箱邀请你。'

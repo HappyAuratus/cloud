@@ -35,7 +35,30 @@ export function currentFirst(page: TenantPage, remembered = rememberedTenant()):
   return { ...page, items: [page.items[i], ...page.items.slice(0, i), ...page.items.slice(i + 1)] }
 }
 
-const select = (page: TenantPage) => currentFirst(page)
+/**
+ * The team this page load works in. It is chosen once, from the remembered team or else the
+ * server's first, and remembered so the next load opens it too. It changes only when the user
+ * switches (which reloads the app) or no longer belongs to it: the list is sorted by name, so a
+ * rename must not move the current team to another one.
+ */
+let pinned = ''
+
+/** Forgets this page load's team; only tests need it, since a real switch reloads the app. */
+export function resetPinnedTenant() {
+  pinned = ''
+}
+
+/** Puts this page load's team first, choosing and remembering it on the first list it sees. */
+export function pinCurrent(page: TenantPage): TenantPage {
+  if (!page.items.some((t) => t.id === pinned)) {
+    const remembered = rememberedTenant()
+    pinned = page.items.some((t) => t.id === remembered) ? remembered : (page.items[0]?.id ?? '')
+    if (pinned) rememberTenant(pinned)
+  }
+  return currentFirst(page, pinned)
+}
+
+const select = (page: TenantPage) => pinCurrent(page)
 
 /**
  * The caller's memberships with the current team first. A user may belong to several teams; every
@@ -51,5 +74,6 @@ export const navigation = { assign: (url: string) => window.location.assign(url)
 /** Opens another team: remembered for next time, and the whole app reloads into it. */
 export function switchTenant(id: string) {
   rememberTenant(id)
+  pinned = id
   navigation.assign('/')
 }
