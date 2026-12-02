@@ -145,9 +145,9 @@ func TestConcurrentRetriesOfOneKeyCreateOneTeam(t *testing.T) {
 	}
 }
 
-// Core cases 1 and 2: creating a team is one transaction. When a late step of the initialization
-// fails (here the starter skills), nothing of it stays: no team, membership, space or idempotency
-// record, so a retry with the same key creates the team once.
+// Core cases 1 and 2: creating a team is one transaction. The failure is deferred to commit, after
+// every write including the idempotency record, so nothing of it stays: no team, membership, space,
+// Agent or idempotency record, and a retry with the same key creates the team once.
 func TestCreateTeamLeavesNothingWhenInitializationFails(t *testing.T) {
 	f := newSquadFixture(t)
 	user := f.outsider(t, "user")
@@ -156,7 +156,8 @@ func TestCreateTeamLeavesNothingWhenInitializationFails(t *testing.T) {
 	if _, e := f.db.Exec(f.ctx, `
 		CREATE FUNCTION refuse_skill() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN RAISE EXCEPTION 'skill refused'; END $$;
-		CREATE TRIGGER refuse_skill BEFORE INSERT ON v2_skills FOR EACH ROW EXECUTE FUNCTION refuse_skill()`); e != nil {
+		CREATE CONSTRAINT TRIGGER refuse_skill AFTER INSERT ON v2_skills
+		DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION refuse_skill()`); e != nil {
 		t.Fatal(e)
 	}
 	if _, e := f.store.CreateTeam(f.ctx, user, "研发部", "k1"); e == nil || !strings.Contains(e.Error(), "skill refused") {

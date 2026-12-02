@@ -89,7 +89,11 @@ func TestReplayAfterLeavingIsTeamLeft(t *testing.T) {
 	if status, body := f.call("DELETE", "/api/v2/tenants/"+tid+"/members/me", cookie, nil); status != 204 {
 		t.Fatalf("leave = %d %v", status, body)
 	}
-	if status, body := create(); status != 409 || body["code"] != "team_left" || body["tenant"] != nil {
+	// Only the standard error fields: neither the team nor anything about it in params.
+	status, body = create()
+	params, _ := body["params"].(map[string]any)
+	requestID, _ := body["requestId"].(string)
+	if status != 409 || len(body) != 3 || body["code"] != "team_left" || params == nil || len(params) != 0 || requestID == "" {
 		t.Fatalf("replay after leaving = %d %v", status, body)
 	}
 	if f.tenantsOf(cookie) != 0 {
