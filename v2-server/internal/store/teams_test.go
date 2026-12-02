@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -81,6 +82,40 @@ func TestCreateTeamIsIdempotentPerKey(t *testing.T) {
 	}
 }
 
+// Replaying a key after leaving the team it created creates nothing and shows nothing of the
+// team: ErrTeamLeft. Reusing it for another name is still ErrKeyReused.
+func TestReplayAfterLeavingTheCreatedTeam(t *testing.T) {
+	f := newSquadFixture(t)
+	creator, heir := f.outsider(t, "creator"), f.outsider(t, "heir")
+	team, e := f.store.CreateTeam(f.ctx, creator, "研发部", "k1")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e := f.db.Exec(f.ctx, `INSERT INTO memberships (tenant_id, user_id, role) VALUES ($1, $2, 'owner')`, team.ID, heir); e != nil {
+		t.Fatal(e)
+	}
+	if e := f.store.RemoveMember(f.ctx, team.ID, creator); e != nil {
+		t.Fatal(e)
+	}
+	if e := f.store.RenameTenant(f.ctx, team.ID, "平台部"); e != nil {
+		t.Fatal(e)
+	}
+	tenants := f.count(t, `SELECT count(*) FROM tenants`)
+	if got, e := f.store.CreateTeam(f.ctx, creator, "研发部", "k1"); !errors.Is(e, store.ErrTeamLeft) || got != (store.Tenant{}) {
+		t.Fatalf("replay after leaving = %+v %v", got, e)
+	}
+	if _, e := f.store.CreateTeam(f.ctx, creator, "运维部", "k1"); !errors.Is(e, store.ErrKeyReused) {
+		t.Fatalf("key reused for another name after leaving = %v", e)
+	}
+	if n := f.count(t, `SELECT count(*) FROM tenants`); n != tenants || f.member(t, team.ID, creator) != "" {
+		t.Fatalf("replay created or rejoined: tenants %d -> %d", tenants, n)
+	}
+	// A new key still creates a new team.
+	if again, e := f.store.CreateTeam(f.ctx, creator, "研发部", "k2"); e != nil || again.ID == team.ID {
+		t.Fatalf("new key = %+v %v", again, e)
+	}
+}
+
 // Retries of one key racing each other create one team and all get it back.
 func TestConcurrentRetriesOfOneKeyCreateOneTeam(t *testing.T) {
 	f := newSquadFixture(t)
@@ -107,6 +142,47 @@ func TestConcurrentRetriesOfOneKeyCreateOneTeam(t *testing.T) {
 	}
 	if c := f.count(t, `SELECT count(*) FROM memberships WHERE user_id = $1`, user); c != 1 {
 		t.Fatalf("teams created = %d", c)
+	}
+}
+
+// Core cases 1 and 2: creating a team is one transaction. The failure is deferred to commit, after
+// every write including the idempotency record, so nothing of it stays: no team, membership, space,
+// Agent or idempotency record, and a retry with the same key creates the team once.
+func TestCreateTeamLeavesNothingWhenInitializationFails(t *testing.T) {
+	f := newSquadFixture(t)
+	user := f.outsider(t, "user")
+	tenants := f.count(t, `SELECT count(*) FROM tenants`)
+	spaces := f.count(t, `SELECT count(*) FROM v2_spaces`)
+	if _, e := f.db.Exec(f.ctx, `
+		CREATE FUNCTION refuse_skill() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN RAISE EXCEPTION 'skill refused'; END $$;
+		CREATE CONSTRAINT TRIGGER refuse_skill AFTER INSERT ON v2_skills
+		DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION refuse_skill()`); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := f.store.CreateTeam(f.ctx, user, "研发部", "k1"); e == nil || !strings.Contains(e.Error(), "skill refused") {
+		t.Fatalf("create with a failing step = %v", e)
+	}
+	for what, n := range map[string]int{
+		"teams":       f.count(t, `SELECT count(*) FROM tenants`) - tenants,
+		"memberships": f.count(t, `SELECT count(*) FROM memberships WHERE user_id = $1`, user),
+		"spaces":      f.count(t, `SELECT count(*) FROM v2_spaces`) - spaces,
+		"agents":      f.count(t, `SELECT count(*) FROM v2_space_agents WHERE tenant_id NOT IN (SELECT tenant_id FROM memberships)`),
+		"creations":   f.count(t, `SELECT count(*) FROM v2_team_creations WHERE user_id = $1`, user),
+	} {
+		if n != 0 {
+			t.Fatalf("a failed creation left %d %s", n, what)
+		}
+	}
+	if _, e := f.db.Exec(f.ctx, `DROP TRIGGER refuse_skill ON v2_skills`); e != nil {
+		t.Fatal(e)
+	}
+	team, e := f.store.CreateTeam(f.ctx, user, "研发部", "k1")
+	if e != nil || f.member(t, team.ID, user) != store.RoleOwner {
+		t.Fatalf("retry = %+v %v", team, e)
+	}
+	if n := f.count(t, `SELECT count(*) FROM v2_skills WHERE tenant_id = $1 AND user_id = $2`, team.ID, user); n == 0 {
+		t.Fatal("the retried team got no starter skills")
 	}
 }
 

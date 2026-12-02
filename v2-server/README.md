@@ -143,7 +143,7 @@ seed 在 [`demo/`](demo/README.md)：`env.go` 是上表和重置、准备本地 
 | `POST /api/v2/tenants/{tid}/invite-links` | owner 生成一条成员邀请链接，`squadId` 选填（同时加入该未归档小队，否则 `404 squad_not_found`）。令牌 256 位随机数，库里只存 SHA-256；7 天内有效、只能用一次。响应里的 `url` 是唯一一次出现令牌的地方：设置了 `V2_PUBLIC_URL` 时是绝对地址，否则是站内路径 `/invite/<令牌>` |
 | `GET /api/v2/tenants/{tid}/invite-links` | owner 查看还能用的链接（生成人、小队、过期时间）和已用的链接（使用人、时间）；过期或吊销且没人用过的不列；从不返回令牌 |
 | `DELETE /api/v2/tenants/{tid}/invite-links/{id}` | owner 吊销一条没用过的链接，`204`；已用 `409 invite_already_used`，不存在 `404 invite_not_found` |
-| `POST /api/v2/tenants` | 任何已登录用户建团队，不要求已是任何团队的成员：`{name}`（去掉首尾空白后 1–64 字），同一事务里建出团队、调用者成为 `owner`、补上默认空间和内置 Agent；starter skill 按账号只发一次，已在别的团队领过的人不再发。返回 `201 {tenant}`。带 `Idempotency-Key` 时同一用户同一键重试返回第一次建出的团队，换名字复用键 `409 idempotency_conflict`。名称空白或过长 `400 invalid_name`；开关关闭 `403 self_serve_teams_disabled`；跨站 `403 origin_mismatch`。正式契约的 `POST /api/v1/tenants` 要求全局唯一的 `slug`，与可重名的团队名冲突，所以 v2 另开此路由 |
+| `POST /api/v2/tenants` | 任何已登录用户建团队，不要求已是任何团队的成员：`{name}`（去掉首尾空白后 1–64 字），同一事务里建出团队、调用者成为 `owner`、补上默认空间和内置 Agent；starter skill 按账号只发一次，已在别的团队领过的人不再发。返回 `201 {tenant}`。带 `Idempotency-Key` 时同一用户同一键重试返回第一次建出的团队，换名字复用键 `409 idempotency_conflict`；调用者已退出或被移出这个键建出的团队时，重放返回 `409 team_left`，不再建团队，也不返回团队信息。名称空白或过长 `400 invalid_name`；开关关闭 `403 self_serve_teams_disabled`；跨站 `403 origin_mismatch`。正式契约的 `POST /api/v1/tenants` 要求全局唯一的 `slug`，与可重名的团队名冲突，所以 v2 另开此路由 |
 | `PATCH /api/v2/tenants/{tid}` | owner 改团队名称 `{name}`，规则同上，返回 `{id, name}` |
 | `PATCH /api/v2/tenants/{tid}/members/{uid}` | owner 调整成员角色 `{role: owner|member}`，返回 `{userId, role}`。降级后团队没有 owner 时 `409 last_owner`；不是成员 `404 member_not_found`；其他角色 `400 invalid_role` |
 | `DELETE /api/v2/tenants/{tid}/members/me` | 成员自己退出，效果和被移出相同；最后一个 owner `409 last_owner`，须先把别人提为 owner |

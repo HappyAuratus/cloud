@@ -634,7 +634,7 @@
         "tags": [
           "members"
         ],
-        "description": "Any signed-in user creates a team and becomes its owner, with the default space and bundled Agents; starter skills are handed out once per account. Needs no membership. Names may repeat. 403 self_serve_teams_disabled when V2_SELF_SERVE_TEAMS=false, 400 invalid_name, 409 idempotency_conflict when the Idempotency-Key was used for another name.",
+        "description": "Any signed-in user creates a team and becomes its owner, with the default space and bundled Agents; starter skills are handed out once per account. Needs no membership. Names may repeat. 403 self_serve_teams_disabled when V2_SELF_SERVE_TEAMS=false, 400 invalid_name, 409 idempotency_conflict when the Idempotency-Key was used for another name. Replaying a key after the caller left or was removed from the team it created is 409 team_left: nothing is created and the team is not shown.",
         "parameters": [
           {
             "name": "Idempotency-Key",
