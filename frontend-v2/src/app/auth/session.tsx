@@ -45,7 +45,9 @@ export function SessionGate({ children }: { children: ReactNode }) {
   }
   // Before any page below reads its teams: which team opens is remembered per account.
   setTenantAccount(me.data.id)
-  return <UserContext.Provider value={me.data}>{children}</UserContext.Provider>
+  // Keyed by the account: when another tab signs in as someone else, every page mounts afresh for
+  // the new account, so none keeps acting on the team the previous one had open.
+  return <UserContext.Provider key={me.data.id} value={me.data}>{children}</UserContext.Provider>
 }
 
 function Centered({ children }: { children: ReactNode }) {
