@@ -82,6 +82,40 @@ func TestCreateTeamIsIdempotentPerKey(t *testing.T) {
 	}
 }
 
+// Replaying a key after leaving the team it created creates nothing and shows nothing of the
+// team: ErrTeamLeft. Reusing it for another name is still ErrKeyReused.
+func TestReplayAfterLeavingTheCreatedTeam(t *testing.T) {
+	f := newSquadFixture(t)
+	creator, heir := f.outsider(t, "creator"), f.outsider(t, "heir")
+	team, e := f.store.CreateTeam(f.ctx, creator, "研发部", "k1")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e := f.db.Exec(f.ctx, `INSERT INTO memberships (tenant_id, user_id, role) VALUES ($1, $2, 'owner')`, team.ID, heir); e != nil {
+		t.Fatal(e)
+	}
+	if e := f.store.RemoveMember(f.ctx, team.ID, creator); e != nil {
+		t.Fatal(e)
+	}
+	if e := f.store.RenameTenant(f.ctx, team.ID, "平台部"); e != nil {
+		t.Fatal(e)
+	}
+	tenants := f.count(t, `SELECT count(*) FROM tenants`)
+	if got, e := f.store.CreateTeam(f.ctx, creator, "研发部", "k1"); !errors.Is(e, store.ErrTeamLeft) || got != (store.Tenant{}) {
+		t.Fatalf("replay after leaving = %+v %v", got, e)
+	}
+	if _, e := f.store.CreateTeam(f.ctx, creator, "运维部", "k1"); !errors.Is(e, store.ErrKeyReused) {
+		t.Fatalf("key reused for another name after leaving = %v", e)
+	}
+	if n := f.count(t, `SELECT count(*) FROM tenants`); n != tenants || f.member(t, team.ID, creator) != "" {
+		t.Fatalf("replay created or rejoined: tenants %d -> %d", tenants, n)
+	}
+	// A new key still creates a new team.
+	if again, e := f.store.CreateTeam(f.ctx, creator, "研发部", "k2"); e != nil || again.ID == team.ID {
+		t.Fatalf("new key = %+v %v", again, e)
+	}
+}
+
 // Retries of one key racing each other create one team and all get it back.
 func TestConcurrentRetriesOfOneKeyCreateOneTeam(t *testing.T) {
 	f := newSquadFixture(t)

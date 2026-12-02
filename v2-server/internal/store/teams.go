@@ -16,6 +16,11 @@ const MaxTeamNameRunes = 64
 // ErrInvalidTeamName reports a team name that is blank or too long.
 var ErrInvalidTeamName = errors.New("invalid team name")
 
+// ErrTeamLeft reports replaying a team creation whose creator no longer belongs to that team. The
+// key stays used, so the replay creates nothing, and the team's current state is not shown to
+// someone who has left it.
+var ErrTeamLeft = errors.New("left the team this key created")
+
 // NormalizeTeamName trims a team name and checks it is neither blank nor too long. Names are display
 // only and may repeat (self-serve teams D7).
 func NormalizeTeamName(name string) (string, error) {
@@ -43,7 +48,8 @@ func ensureDemoTenant(ctx context.Context, tx pgx.Tx) (string, error) {
 // together with the content every new workspace gets: the default space and bundled Agents, and
 // the user's starter skills unless the account already received them (they are handed out once per
 // account). A non-empty key makes it idempotent per user: the same key returns the team it first
-// created, and reusing it for another name is ErrKeyReused. The name must be normalized already.
+// created, reusing it for another name is ErrKeyReused, and replaying it after the user left or
+// was removed from that team is ErrTeamLeft. The name must be normalized already.
 func (s *Store) CreateTeam(ctx context.Context, user, name, key string) (Tenant, error) {
 	t := Tenant{Name: name, Status: "active", Role: RoleOwner}
 	e := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -62,6 +68,9 @@ func (s *Store) CreateTeam(ctx context.Context, user, name, key string) (Tenant,
 			if e == nil {
 				if prior != name {
 					return ErrKeyReused
+				}
+				if t.Role == "" {
+					return ErrTeamLeft
 				}
 				return nil
 			}

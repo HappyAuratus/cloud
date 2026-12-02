@@ -13,7 +13,8 @@ import (
 
 // createTeam lets any signed-in user create a team and become its owner. It needs no membership:
 // no team exists yet to check. V2_SELF_SERVE_TEAMS=false closes it. An Idempotency-Key header
-// makes a retry return the team the first request created.
+// makes a retry return the team the first request created, or 409 team_left once the user is no
+// longer in it.
 func (h *handler) createTeam(w http.ResponseWriter, r *http.Request, u store.User) {
 	if h.opts.DisableSelfServeTeams {
 		fault(w, http.StatusForbidden, "self_serve_teams_disabled")
@@ -36,6 +37,8 @@ func (h *handler) createTeam(w http.ResponseWriter, r *http.Request, u store.Use
 	switch {
 	case errors.Is(e, store.ErrKeyReused):
 		fault(w, http.StatusConflict, "idempotency_conflict")
+	case errors.Is(e, store.ErrTeamLeft):
+		fault(w, http.StatusConflict, "team_left")
 	case e != nil:
 		internal(w, "create team", e)
 	default:

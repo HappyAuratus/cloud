@@ -2,6 +2,9 @@ package server_test
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/wanglongan587/cloud/v2-server/internal/server"
@@ -45,6 +48,52 @@ func TestCreateTeamOverHTTP(t *testing.T) {
 	}
 	if status, _ := f.call("PATCH", "/api/v2/tenants/"+tid, f.owner, map[string]string{"name": "x"}); status != 404 {
 		t.Fatalf("outsider rename = %d", status)
+	}
+}
+
+// Replaying a creation after leaving the team it made is 409 team_left, without the team's details.
+func TestReplayAfterLeavingIsTeamLeft(t *testing.T) {
+	f := newInviteFixture(t, server.Options{})
+	_, cookie := f.outsider("creator")
+	heir, _ := f.outsider("heir")
+	create := func() (int, map[string]any) {
+		t.Helper()
+		req, e := http.NewRequest("POST", f.srv.URL+"/api/v2/tenants", strings.NewReader(`{"name":"研发部"}`))
+		if e != nil {
+			t.Fatal(e)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", "k1")
+		req.AddCookie(cookie)
+		res, e := http.DefaultClient.Do(req)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer res.Body.Close()
+		var out map[string]any
+		_ = json.NewDecoder(res.Body).Decode(&out)
+		return res.StatusCode, out
+	}
+	status, body := create()
+	team, _ := body["tenant"].(map[string]any)
+	tid, _ := team["id"].(string)
+	if status != 201 || tid == "" {
+		t.Fatalf("create = %d %v", status, body)
+	}
+	if again, body := create(); again != 201 || body["tenant"].(map[string]any)["id"] != tid {
+		t.Fatalf("replay while a member = %d %v", again, body)
+	}
+	if _, e := f.sql.Exec(context.Background(), `INSERT INTO memberships (tenant_id, user_id, role) VALUES ($1, $2, 'owner')`, tid, heir); e != nil {
+		t.Fatal(e)
+	}
+	if status, body := f.call("DELETE", "/api/v2/tenants/"+tid+"/members/me", cookie, nil); status != 204 {
+		t.Fatalf("leave = %d %v", status, body)
+	}
+	if status, body := create(); status != 409 || body["code"] != "team_left" || body["tenant"] != nil {
+		t.Fatalf("replay after leaving = %d %v", status, body)
+	}
+	if f.tenantsOf(cookie) != 0 {
+		t.Fatal("the replay created or rejoined a team")
 	}
 }
 
