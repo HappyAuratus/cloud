@@ -63,6 +63,7 @@ export function WorkspaceAccess({ tenantId, userId, squads }: {
   const tenants = useMyTenants()
   const teamName = tenants.data?.items.find((t) => t.id === tenantId)?.name ?? ''
   const [draftName, setDraftName] = useState<string | null>(null)
+  const [steppingDown, setSteppingDown] = useState(false)
   const name = draftName ?? teamName
   const rename = useMutation({
     mutationFn: () => renameTeam(tenantId, { name: name.trim() }),
@@ -158,10 +159,18 @@ export function WorkspaceAccess({ tenantId, userId, squads }: {
           return <li key={m.userId} className="flex items-center justify-between gap-3 text-sm">
             <span>{m.displayName} <span className="text-muted-foreground">{ROLE_LABELS[m.role] ?? m.role}</span></span>
             <span className="flex items-center gap-2">
-            {confirming !== m.userId && (m.role === 'owner'
+            {m.userId === userId && steppingDown
+              ? <span className="flex items-center gap-2">
+                <span>降为成员后你不能再管理这个团队。</span>
+                <Button type="button" variant="destructive" size="sm" disabled={changeRole.isPending}
+                  onClick={() => changeRole.mutate({ uid: m.userId, role: 'member' })}>确认降为成员</Button>
+                <Button type="button" variant="ghost" size="sm" onClick={() => setSteppingDown(false)}>取消</Button>
+              </span>
+              : confirming !== m.userId && (m.role === 'owner'
               ? <Button type="button" variant="ghost" size="sm" disabled={lastOwner || changeRole.isPending}
                 title={lastOwner ? '团队至少要有一个管理员' : undefined}
-                onClick={() => changeRole.mutate({ uid: m.userId, role: 'member' })}>设为成员</Button>
+                // Stepping down oneself is confirmed first: it cannot be undone from this page.
+                onClick={() => m.userId === userId ? setSteppingDown(true) : changeRole.mutate({ uid: m.userId, role: 'member' })}>设为成员</Button>
               : <Button type="button" variant="ghost" size="sm" disabled={changeRole.isPending}
                 onClick={() => changeRole.mutate({ uid: m.userId, role: 'owner' })}>设为管理员</Button>)}
             {m.userId !== userId && (confirming === m.userId

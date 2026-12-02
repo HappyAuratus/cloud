@@ -23,7 +23,8 @@ export function CreateTeamForm({ onCancel, onBusyChange }: { onCancel?: () => vo
   const [key, setKey] = useState(() => crypto.randomUUID())
   const [unsure, setUnsure] = useState(false)
   const create = useMutation({
-    mutationFn: () => createTeam({ name: name.trim() }, { headers: { 'Idempotency-Key': key } }),
+    // A request that never answers would hold the dialog open; after 30 s it counts as unknown.
+    mutationFn: () => createTeam({ name: name.trim() }, { headers: { 'Idempotency-Key': key }, timeout: 30_000 }),
     onSuccess: (created) => switchTenant(created.tenant.id),
     onError: (e) => {
       const status = statusOf(e)
