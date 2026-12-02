@@ -5,7 +5,7 @@ import { createMemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { demoUser, fakeBackend } from '@/test/backend'
 import { App } from '../app'
-import { navigation, rememberedTenant } from '../auth/current-tenant'
+import { navigation, rememberedTenant, tenantStorageKey } from '../auth/current-tenant'
 import { routes } from '../routes'
 
 let client: QueryClient
@@ -14,11 +14,11 @@ const renderAt = (path: string) => render(<App client={client} router={createMem
 const research = { id: '00000000-0000-4000-8000-0000000000aa', name: '研发部', status: 'active', role: 'owner' }
 const ops = { id: '00000000-0000-4000-8000-0000000000bb', name: '运维部', status: 'active', role: 'member' }
 
-type Request = { method?: string; url?: string; data?: unknown; headers?: Record<string, unknown> }
+type Request = { method?: string; url?: string; data?: unknown; headers?: Record<string, unknown>; timeout?: number }
 
 function serve(state: { tenants: object[]; providers: object }, seen: Request[], extra: (c: Request) => { status: number; data?: unknown } | undefined = () => undefined) {
   fakeBackend((c) => {
-    seen.push({ method: c.method, url: c.url, data: c.data, headers: { ...c.headers } })
+    seen.push({ method: c.method, url: c.url, data: c.data, headers: { ...c.headers }, timeout: c.timeout })
     if (c.url === '/api/v1/me') return { status: 200, data: demoUser }
     if (c.url === '/api/v1/me/tenants') return { status: 200, data: { items: state.tenants, nextCursor: '' } }
     if (c.url === '/auth/providers') return { status: 200, data: state.providers }
@@ -64,7 +64,7 @@ describe('self-serve teams', () => {
   })
 
   it('opens the remembered team and switches to another from the rail', async () => {
-    window.localStorage.setItem('ora.currentTenant', ops.id)
+    window.localStorage.setItem(tenantStorageKey(demoUser.id), ops.id)
     serve({ tenants: [research, ops], providers: { providers: ['email'], selfServeTeams: true } }, [])
     renderAt('/')
     await userEvent.click(await screen.findByRole('button', { name: '当前团队：运维部' }))
@@ -173,8 +173,63 @@ describe('self-serve teams', () => {
     const mine = (await within(rosterRegion).findAllByRole('listitem'))[0]
     await waitFor(() => expect(within(mine).getByRole('button', { name: '设为成员' })).toBeEnabled())
     await userEvent.click(within(mine).getByRole('button', { name: '设为成员' }))
+    // Stepping down oneself is confirmed first.
+    expect(state.tenants[0].role).toBe('owner')
+    await userEvent.click(within(mine).getByRole('button', { name: '确认降为成员' }))
     await waitFor(() => expect(screen.queryByRole('region', { name: '工作区成员' })).not.toBeInTheDocument())
     expect(screen.queryByRole('button', { name: '成员与邀请' })).not.toBeInTheDocument()
+  })
+
+  it('unmounts the old team\'s pages while reloading, so a draft cannot reach the next team', async () => {
+    const seen: Request[] = []
+    const state = { tenants: [research, { ...ops, role: 'owner' }] as object[], providers: { providers: ['email'], selfServeTeams: true } }
+    serve(state, seen)
+    renderAt('/settings/squads')
+    await userEvent.click(await screen.findByRole('button', { name: '成员与邀请' }, { timeout: 5000 }))
+    const field = await screen.findByLabelText('名称')
+    await waitFor(() => expect(field).toHaveValue('研发部'))
+    await userEvent.clear(field)
+    await userEvent.type(field, '草稿')
+    // The user loses 研发部; until the reload lands, nothing of its page may act on 运维部.
+    state.tenants = [{ ...ops, role: 'owner' }]
+    await client.invalidateQueries()
+    await waitFor(() => expect(assigned).toEqual(['/']))
+    expect(screen.queryByLabelText('名称')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '保存' })).not.toBeInTheDocument()
+    expect(seen.some((r) => r.method === 'patch')).toBe(false)
+  })
+
+  it('leaves only once, even if the memberships refetch before the reload lands', async () => {
+    const seen: Request[] = []
+    const state = { tenants: [ops, research] as object[], providers: { providers: ['email'], selfServeTeams: true } }
+    serve(state, seen, (c) => {
+      if (c.url?.endsWith('/members/me') && c.method === 'delete') {
+        state.tenants = state.tenants.filter((t) => !c.url!.includes((t as { id: string }).id))
+        return { status: 204 }
+      }
+      return undefined
+    })
+    renderAt('/')
+    await userEvent.click(await screen.findByRole('button', { name: '当前团队：运维部' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: '退出「运维部」' }))
+    const confirm = await screen.findByRole('button', { name: '退出团队' })
+    await userEvent.click(confirm)
+    await waitFor(() => expect(assigned).toEqual(['/']))
+    // The reload has not landed; a focus refetch drops 运维部 from the list.
+    await client.invalidateQueries()
+    await waitFor(() => expect(screen.queryByText(/退出「研发部」/)).not.toBeInTheDocument())
+    expect(screen.queryByRole('button', { name: '退出团队' })).toBeNull()
+    expect(seen.filter((r) => r.method === 'delete').map((r) => r.url)).toEqual([`/api/v2/tenants/${ops.id}/members/me`])
+  })
+
+  it('remembers the current team per account', async () => {
+    window.localStorage.setItem(tenantStorageKey('00000000-0000-4000-8000-0000000000ff'), ops.id)
+    serve({ tenants: [research, ops], providers: { providers: ['email'], selfServeTeams: true } }, [])
+    renderAt('/')
+    // Another account's last team in this browser is not this one's.
+    expect(await screen.findByRole('button', { name: '当前团队：研发部' })).toBeInTheDocument()
+    expect(window.localStorage.getItem(tenantStorageKey(demoUser.id))).toBe(research.id)
+    expect(window.localStorage.getItem(tenantStorageKey('00000000-0000-4000-8000-0000000000ff'))).toBe(ops.id)
   })
 
   it('reloads into the next team when the current one is lost', async () => {
@@ -230,6 +285,8 @@ describe('self-serve teams', () => {
     expect(sent.map((r) => r.name)).toEqual(['研发', '研发部', '研发部'])
     expect(sent[1].key).not.toBe(sent[0].key)
     expect(sent[2].key).toBe(sent[1].key)
+    // A request that never answers gives up after 30 s and counts as unknown.
+    expect(posts.filter((r) => r.url === '/api/v2/tenants').every((r) => r.timeout === 30_000)).toBe(true)
   })
 
   it('lets a member take over through an owner link after confirming', async () => {

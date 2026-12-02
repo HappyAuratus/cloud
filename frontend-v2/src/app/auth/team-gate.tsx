@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { OraMark } from '@/components/ora-mark'
 import { useEmailLogin, useSelfServeTeams } from '@/lib/deploy-mode'
 import { CreateTeamForm } from '@/app/teams/create-team-form'
@@ -22,12 +22,15 @@ export function TeamGate({ children }: { children: ReactNode }) {
   const selfServe = useSelfServeTeams()
   const emailLogin = useEmailLogin()
   const current = tenants.data?.items[0]?.id
-  const shown = useRef<string>(undefined)
+  // The first team this page load shows. Once it changes the app reloads, and the old team's pages
+  // must not stay mounted meanwhile: a draft or a dialog there would now act on the new team.
+  const [shown, setShown] = useState<string>()
+  if (current && !shown) setShown(current)
+  const switching = !!current && !!shown && shown !== current
   useEffect(() => {
-    if (!current) return
-    if (shown.current && shown.current !== current) navigation.assign('/')
-    shown.current = current
-  }, [current])
+    if (switching) navigation.assign('/')
+  }, [switching])
+  if (switching) return null
   if (tenants.data && tenants.data.items.length === 0) {
     const join = emailLogin
       ? '要加入已有团队，请联系团队管理员按邮箱邀请你。'

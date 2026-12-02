@@ -59,7 +59,7 @@ it('creates, renders, edits and deletes a server-backed role', async () => {
   // preference (which team this browser opens) lives there.
   await user.click(screen.getByRole('button', { name: '导入角色' }))
   expect(await screen.findByRole('dialog')).toBeInTheDocument()
-  expect(Object.keys(localStorage).filter((k) => k !== 'ora.currentTenant')).toHaveLength(0)
+  expect(Object.keys(localStorage).filter((k) => !k.startsWith('ora.currentTenant:'))).toHaveLength(0)
 })
 
 it('shows the workspace error and retries instead of loading the roles forever', async () => {

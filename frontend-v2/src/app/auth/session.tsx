@@ -7,6 +7,7 @@ import { statusOf } from '@/lib/api-client'
 import { LoginScreen } from './login-screen'
 import { rememberAuthIdentity, subscribeAuthIdentity } from './sync'
 import { UserContext } from './user'
+import { setTenantAccount } from './current-tenant'
 
 /**
  * Renders its children only for a signed-in user. `GET /api/v1/me` is the single source of truth,
@@ -42,6 +43,8 @@ export function SessionGate({ children }: { children: ReactNode }) {
       </Centered>
     )
   }
+  // Before any page below reads its teams: which team opens is remembered per account.
+  setTenantAccount(me.data.id)
   return <UserContext.Provider value={me.data}>{children}</UserContext.Provider>
 }
 

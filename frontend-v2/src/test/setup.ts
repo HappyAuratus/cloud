@@ -9,7 +9,9 @@ afterEach(async () => {
   const { resetPinnedTenant } = await import('@/app/auth/current-tenant')
   resetPinnedTenant()
   try {
-    window.localStorage.removeItem('ora.currentTenant')
+    for (const key of Object.keys(window.localStorage)) {
+      if (key.startsWith('ora.currentTenant:')) window.localStorage.removeItem(key)
+    }
   } catch {
     // Storage may be refused; nothing was remembered then.
   }

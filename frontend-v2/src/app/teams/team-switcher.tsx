@@ -76,7 +76,7 @@ export function TeamSwitcher() {
       </DialogContent>
     </Dialog>
 
-    <AlertDialog open={leaving} onOpenChange={(open) => { if (!leave.isPending) setLeaving(open) }}>
+    <AlertDialog open={leaving} onOpenChange={(open) => { if (!leave.isPending && !leave.isSuccess) setLeaving(open) }}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>退出「{current.name}」？</AlertDialogTitle>
@@ -92,7 +92,7 @@ export function TeamSwitcher() {
         </p>}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={leave.isPending}>取消</AlertDialogCancel>
-          <Button variant="destructive" disabled={leave.isPending} onClick={() => leave.mutate()}>退出团队</Button>
+          <Button variant="destructive" disabled={leave.isPending || leave.isSuccess} onClick={() => leave.mutate()}>退出团队</Button>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

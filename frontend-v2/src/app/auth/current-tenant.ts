@@ -2,12 +2,29 @@ import { useGetApiV1MeTenants, type getApiV1MeTenants } from '@/api/me/me'
 
 type TenantPage = Awaited<ReturnType<typeof getApiV1MeTenants>>
 
-const STORAGE_KEY = 'ora.currentTenant'
+const STORAGE_PREFIX = 'ora.currentTenant:'
 
-/** The team this browser used last, or '' when none is remembered or storage is unavailable. */
+/** The signed-in account; the remembered team is per account, so another login here starts afresh. */
+let account = ''
+
+/** Where this browser remembers the account's current team. */
+export const tenantStorageKey = (userId: string) => STORAGE_PREFIX + userId
+
+/**
+ * Sets the signed-in account, before any page reads its teams. A different account forgets the
+ * team this page load was working in.
+ */
+export function setTenantAccount(userId: string) {
+  if (userId === account) return
+  account = userId
+  pinned = ''
+}
+
+/** The team this account used last in this browser, or '' when none is remembered or storage is unavailable. */
 export function rememberedTenant(): string {
+  if (!account) return ''
   try {
-    return window.localStorage.getItem(STORAGE_KEY) ?? ''
+    return window.localStorage.getItem(tenantStorageKey(account)) ?? ''
   } catch {
     return ''
   }
@@ -18,8 +35,9 @@ export function rememberedTenant(): string {
  * which team the shell shows, never what the user may do (self-serve teams D5).
  */
 export function rememberTenant(id: string) {
+  if (!account) return
   try {
-    window.localStorage.setItem(STORAGE_KEY, id)
+    window.localStorage.setItem(tenantStorageKey(account), id)
   } catch {
     // Without storage the shell falls back to the first team, which is still a valid choice.
   }
@@ -43,9 +61,10 @@ export function currentFirst(page: TenantPage, remembered = rememberedTenant()):
  */
 let pinned = ''
 
-/** Forgets this page load's team; only tests need it, since a real switch reloads the app. */
+/** Forgets this page load's team and account; only tests need it, since a real switch reloads the app. */
 export function resetPinnedTenant() {
   pinned = ''
+  account = ''
 }
 
 /** Puts this page load's team first, choosing and remembering it on the first list it sees. */
