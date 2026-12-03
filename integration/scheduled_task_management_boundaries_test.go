@@ -303,3 +303,74 @@ func TestScheduledTaskBindingIsImmutable(t *testing.T) {
 		t.Fatalf("the domain must never re-bind the task: before=%+v after=%+v", before, after)
 	}
 }
+
+// TestScheduledTaskRejectsWorkflowTarget keeps scheduled execution Prompt-only
+// until a separate contract authorizes Workflow targets.
+func TestScheduledTaskRejectsWorkflowTarget(t *testing.T) {
+	store, s, agentID := scheduledTaskStore(t)
+	credentials, err := simulator.NewCredentials()
+	must(t, err)
+	auth, err := core.NewAuthenticator("ora-cloud", credentials.Trust)
+	must(t, err)
+	server := httptest.NewServer(router.NewDevelopment(store, auth, zap.NewNop()))
+	t.Cleanup(server.Close)
+	client := &simulator.Client{
+		URL: server.URL, Credentials: credentials,
+		HTTP: &http.Client{Timeout: 10 * time.Second}, Subject: "controller-a",
+	}
+	creator := scheduledTaskCaller(t, store, s.tenantID)
+	gateway := core.Claims{RegisteredClaims: jwt.RegisteredClaims{Subject: "gateway-a"}}
+	ctx := context.Background()
+	path := "/api/v1/tenants/" + s.tenantID + "/scheduled-tasks"
+	workflowTarget := core.Object{"kind": "workflow", "workflowSnapshotId": uuid.NewString()}
+	create := core.Object{
+		"issueId": s.issueID, "agentId": agentID, "name": "Prompt task", "prompt": "Sync",
+		"schedule": core.Object{"kind": "every_hours", "intervalHours": 1},
+		"timezone": "Asia/Shanghai", "enabled": false,
+	}
+
+	assertRejected := func(method, url, key string, body core.Object) {
+		t.Helper()
+		out, status, err := client.Call(ctx, method, url, "gateway", gateway, creator, key, body)
+		must(t, err)
+		if status != http.StatusBadRequest || out.S("code") != "unknown_field" || out.O("params").S("field") != "target" {
+			t.Fatalf("%s with a Workflow target = %d %v, want 400 unknown_field for target", method, status, out)
+		}
+	}
+	assertCounts := func(operation string, wantTasks int) {
+		t.Helper()
+		var tasks, occurrences int
+		must(t, store.Pool.QueryRow(`SELECT (SELECT count(*) FROM scheduled_tasks),
+			(SELECT count(*) FROM scheduled_task_occurrences)`).Scan(&tasks, &occurrences))
+		if tasks != wantTasks || occurrences != 0 {
+			t.Fatalf("%s left %d tasks and %d occurrences, want %d tasks and no occurrences", operation, tasks, occurrences, wantTasks)
+		}
+	}
+
+	create["target"] = workflowTarget
+	assertRejected(http.MethodPost, path, "create-workflow-target", create)
+	assertCounts("rejected create", 0)
+
+	delete(create, "target")
+	out, status, err := client.Call(ctx, http.MethodPost, path, "gateway", gateway, creator, "create-prompt", create)
+	must(t, err)
+	if status != http.StatusOK {
+		t.Fatalf("ordinary Prompt create = %d %v, want 200", status, out)
+	}
+	taskID := out.O("resource").S("id")
+	before := readScheduledTaskState(t, store, taskID)
+	patchPath := path + "/" + taskID
+	patch := core.Object{"version": before.version, "prompt": "Updated prompt", "target": workflowTarget}
+	assertRejected(http.MethodPatch, patchPath, "patch-workflow-target", patch)
+	if after := readScheduledTaskState(t, store, taskID); after != before {
+		t.Fatalf("rejected update changed task: before=%+v after=%+v", before, after)
+	}
+	assertCounts("rejected update", 1)
+
+	delete(patch, "target")
+	out, status, err = client.Call(ctx, http.MethodPatch, patchPath, "gateway", gateway, creator, "patch-prompt", patch)
+	must(t, err)
+	if after := readScheduledTaskState(t, store, taskID); status != http.StatusOK || after.prompt != "Updated prompt" {
+		t.Fatalf("ordinary Prompt update = %d %v, stored prompt %q", status, out, after.prompt)
+	}
+}
