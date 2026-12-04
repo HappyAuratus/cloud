@@ -150,6 +150,7 @@ function RunWorkspace({ tenantId, run, readOnly, hostedWorkspace, leading, refre
   const [conversationNodeId, setConversationNodeId] = useState<string | null>(null)
   const [openInspectorOnTheaterEnter, setOpenInspectorOnTheaterEnter] = useState(false)
   const [overviewFitRequestKey, setOverviewFitRequestKey] = useState(0)
+  const [overviewControlsTarget, setOverviewControlsTarget] = useState<HTMLDivElement | null>(null)
   const [startOpen, setStartOpen] = useState(false)
   const [resumeOpen, setResumeOpen] = useState(false)
   const [resumeRefusal, setResumeRefusal] = useState<ResumeRefusal>()
@@ -399,9 +400,15 @@ function RunWorkspace({ tenantId, run, readOnly, hostedWorkspace, leading, refre
               <span className="hidden sm:inline">在对话中追问</span>
             </Button>
           )}
-          {!hostedWorkspace && <WorkspaceToggle open={workspace.open} toggle={() => workspace.setOpen(!workspace.open)} />}
+          {viewMode === 'theater' && !hostedWorkspace && <WorkspaceToggle open={workspace.open} toggle={() => workspace.setOpen(!workspace.open)} />}
         </div>
       </header>
+      {viewMode === 'overview' && (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5">
+          <div ref={setOverviewControlsTarget} />
+          {!hostedWorkspace && <WorkspaceToggle open={workspace.open} toggle={() => workspace.setOpen(!workspace.open)} />}
+        </div>
+      )}
       <WorkspaceSplit
         id="run"
         panel={
@@ -441,7 +448,14 @@ function RunWorkspace({ tenantId, run, readOnly, hostedWorkspace, leading, refre
               }}
             />
           ) : (
-            <RunOverviewCanvas run={run} focusedNodeId={stageFocusNodeId} onFocusNode={focusNodeFromOverview} artifacts={artifacts} fitRequestKey={overviewFitRequestKey} />
+            <RunOverviewCanvas
+              run={run}
+              focusedNodeId={stageFocusNodeId}
+              onFocusNode={focusNodeFromOverview}
+              controlsTarget={overviewControlsTarget}
+              artifacts={artifacts}
+              fitRequestKey={overviewFitRequestKey}
+            />
           )}
           </RunStarterContext.Provider>
         </div>
