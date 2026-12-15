@@ -41,9 +41,10 @@ async function publishWorkflow(page: Page, tenantId: string, name: string, graph
 }
 
 /**
- * Workflows keep fixed names and are reused. A workflow with runs cannot be deleted, and deleting
- * the others races specs that have the shared dev tenant's library open, so reuse instead of
- * creating one per run keeps the tenant from piling up.
+ * Workflows keep fixed names and are reused. Deleting one archives it and hides its runs from
+ * lists, while existing run links remain readable; deleting definitions also races specs that have
+ * the shared dev tenant's library open, so reuse instead of creating one per run keeps the tenant
+ * from piling up.
  */
 async function reuseWorkflow(page: Page, tenantId: string, name: string, graph: string) {
   const list = await page.request.get(`/api/v2/tenants/${tenantId}/workflows`)

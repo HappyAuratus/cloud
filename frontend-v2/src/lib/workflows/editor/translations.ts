@@ -14,7 +14,6 @@ export const workflowEditorTranslations = {
     "errors.workflow_cannot_delete_draft": "不能删除工作流草稿。",
     "errors.workflow_cannot_delete_active_version":
       "不能删除当前生效的工作流版本。",
-    "errors.workflow_active_runs": "该工作流仍有运行中的任务。",
     "errors.workflow_cannot_rollback_to_draft": "不能回滚到工作流草稿。",
     "errors.workflow_cannot_activate_draft": "不能激活工作流草稿。",
     "errors.workflow_snapshot_in_use": "该工作流快照正在使用中。",
@@ -141,7 +140,7 @@ export const workflowEditorTranslations = {
     "settings.workflow.noWorkflows": "没有匹配的工作流",
     "settings.workflow.deleteWorkflowTitle": "删除“{{name}}”？",
     "settings.workflow.deleteWorkflowDescription":
-      "此操作会永久删除该工作流及其草稿和已发布版本，且无法撤销。",
+      "归档后，该工作流及其运行不再出现在列表中。已有运行仍可通过运行链接查看，冻结的图不会改变。此操作无法撤销。",
     "settings.workflow.emptyTitle": "还没有工作流",
     "settings.workflow.emptyDescription":
       "新建或导入一个工作流，开始在画布中编排节点。",
@@ -652,7 +651,6 @@ export const workflowEditorTranslations = {
     "errors.workflow_cannot_delete_draft": "Cannot delete the workflow draft.",
     "errors.workflow_cannot_delete_active_version":
       "Cannot delete the active workflow version.",
-    "errors.workflow_active_runs": "The workflow has active runs.",
     "errors.workflow_cannot_rollback_to_draft":
       "Cannot roll back to the workflow draft.",
     "errors.workflow_cannot_activate_draft":
@@ -795,7 +793,7 @@ export const workflowEditorTranslations = {
     "settings.workflow.noWorkflows": "No matching workflows",
     "settings.workflow.deleteWorkflowTitle": "Delete “{{name}}”?",
     "settings.workflow.deleteWorkflowDescription":
-      "This permanently deletes the workflow, its draft, and published versions. It cannot be undone.",
+      "Archiving hides this workflow and its runs from lists. Existing runs remain available through their run links, and their frozen graphs do not change. This cannot be undone.",
     "settings.workflow.emptyTitle": "No workflows yet",
     "settings.workflow.emptyDescription":
       "Create or import a workflow to start arranging nodes on the canvas.",
