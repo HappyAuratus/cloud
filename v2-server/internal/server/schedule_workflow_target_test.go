@@ -208,6 +208,21 @@ func TestScheduleWorkflowTargetIsChosenFromPublishedWorkflows(t *testing.T) {
 		}
 	}
 
+	// Archiving the definition hides its snapshots from new fixed-version and latest targets.
+	if err := f.db.DeleteWorkflow(context.Background(), f.scope.TenantID, f.workflow.ID); err != nil {
+		t.Fatalf("archive workflow: %v", err)
+	}
+	latest := f.target(map[string]any{"versionPolicy": "latest"})
+	delete(latest, "snapshotId")
+	for name, target := range map[string]map[string]any{
+		"fixed snapshot": f.target(nil),
+		"latest":         latest,
+	} {
+		if w := call("POST", "/schedule-configs", f.config(f.project.ID, target)); w.Code != 404 || !strings.Contains(w.Body.String(), `"not_found"`) {
+			t.Errorf("save %s after archive: %d %s", name, w.Code, w.Body)
+		}
+	}
+
 	// A process that cannot run workflows neither offers nor accepts them.
 	without := f.client(t, f.options(false))
 	w = without("GET", "/schedule-resources", nil)

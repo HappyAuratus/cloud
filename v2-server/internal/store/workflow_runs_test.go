@@ -144,6 +144,17 @@ func TestWorkflowArchiveKeepsRunReferences(t *testing.T) {
 	if _, err := s.Workflow(ctx, tenant, w.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("archived definition is still readable: %v", err)
 	}
+	// Definition-scoped snapshot reads hide with the archived definition; the run's frozen graph
+	// below stays readable because it reads through the run scope instead.
+	for name, read := range map[string]func() error{
+		"draft":    func() error { _, err := s.WorkflowDraft(ctx, tenant, w.ID); return err },
+		"snapshot": func() error { _, err := s.WorkflowSnapshot(ctx, tenant, w.ID, v1.ID); return err },
+		"graph":    func() error { _, err := s.WorkflowSnapshotGraph(ctx, tenant, w.ID, v1.ID); return err },
+	} {
+		if err := read(); !errors.Is(err, store.ErrWorkflowSnapshotNotFound) {
+			t.Fatalf("archived definition %s read = %v, want ErrWorkflowSnapshotNotFound", name, err)
+		}
+	}
 	if history, err := s.WorkflowRuns(ctx, tenant, w.ID, ""); err != nil || len(history) != 0 {
 		t.Fatalf("archived definition history = %+v %v, want an empty list", history, err)
 	}
@@ -403,6 +414,10 @@ func TestWorkflowRunCreationAndDeletionSerialize(t *testing.T) {
 
 		switch {
 		case createErr == nil && deleteErr == nil:
+			// Both transactions finishing does not show which one went first: a run admitted before
+			// the archive stays readable by ID. Post-archive admission is refused by
+			// createWorkflowRun's FOR UPDATE … deleted_at IS NULL lock, covered by the HTTP test's
+			// "creating a run after archive returns 404" case.
 			if _, err := s.WorkflowRun(ctx, tenant, created.ID); err != nil {
 				t.Fatalf("round %d: archive hid an admitted run: %v", i, err)
 			}

@@ -516,4 +516,11 @@ func TestWorkflowSnapshotLookupIsScopedToItsWorkflow(t *testing.T) {
 	if status != 404 || failure["code"] != "workflow_snapshot_not_found" {
 		t.Fatalf("foreign snapshot = %d %v", status, failure)
 	}
+	if status, _ := call("DELETE", base+"/"+firstID, nil); status != 200 {
+		t.Fatalf("archive workflow = %d", status)
+	}
+	status, failure = call("GET", base+"/"+firstID+"/snapshots/"+snapshotID, nil)
+	if status != 404 || failure["code"] != "workflow_snapshot_not_found" {
+		t.Fatalf("snapshot of archived workflow = %d %v", status, failure)
+	}
 }

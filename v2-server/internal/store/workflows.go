@@ -278,29 +278,35 @@ func (s *Store) UpdateWorkflowDraft(ctx context.Context, tenant, id, graph strin
 	return draft, err
 }
 
-// WorkflowDraft reads the mutable snapshot of a live definition.
+// WorkflowDraft reads the mutable snapshot of a live definition; an archived definition reads as
+// missing, as it did when archiving soft-deleted its snapshots.
 func (s *Store) WorkflowDraft(ctx context.Context, tenant, id string) (WorkflowSnapshot, error) {
 	return scanWorkflowSnapshot(s.pool.QueryRow(ctx, "SELECT "+workflowSnapshotColumns+`
 		FROM v2_workflow_snapshots
-		WHERE tenant_id = $1 AND workflow_id = $2 AND version = $3 AND deleted_at IS NULL`,
+		WHERE tenant_id = $1 AND workflow_id = $2 AND version = $3 AND deleted_at IS NULL
+		AND EXISTS (SELECT 1 FROM v2_workflows w WHERE w.id = workflow_id AND w.tenant_id = $1 AND w.deleted_at IS NULL)`,
 		tenant, id, WorkflowDraftVersion))
 }
 
-// WorkflowSnapshot reads one snapshot by identity, scoped to its owning definition.
+// WorkflowSnapshot reads one snapshot by identity, scoped to its owning live definition. An
+// archived definition hides its snapshots; runs read their frozen graph through WorkflowRunSnapshot.
 func (s *Store) WorkflowSnapshot(ctx context.Context, tenant, id, snapshotID string) (WorkflowSnapshot, error) {
 	return scanWorkflowSnapshot(s.pool.QueryRow(ctx, "SELECT "+workflowSnapshotColumns+`
 		FROM v2_workflow_snapshots
-		WHERE tenant_id = $1 AND workflow_id = $2 AND id = $3 AND deleted_at IS NULL`,
+		WHERE tenant_id = $1 AND workflow_id = $2 AND id = $3 AND deleted_at IS NULL
+		AND EXISTS (SELECT 1 FROM v2_workflows w WHERE w.id = workflow_id AND w.tenant_id = $1 AND w.deleted_at IS NULL)`,
 		tenant, id, snapshotID))
 }
 
-// WorkflowSnapshotGraph reads only the document of one live snapshot. Callers that judge a large
-// graph and discard it use it instead of WorkflowSnapshot so the row carries nothing else.
+// WorkflowSnapshotGraph reads only the document of one live snapshot of a live definition. Callers
+// that judge a large graph and discard it use it instead of WorkflowSnapshot so the row carries
+// nothing else.
 func (s *Store) WorkflowSnapshotGraph(ctx context.Context, tenant, id, snapshotID string) (string, error) {
 	var graph string
 	err := s.pool.QueryRow(ctx, `
 		SELECT graph FROM v2_workflow_snapshots
-		WHERE tenant_id = $1 AND workflow_id = $2 AND id = $3 AND deleted_at IS NULL`,
+		WHERE tenant_id = $1 AND workflow_id = $2 AND id = $3 AND deleted_at IS NULL
+		AND EXISTS (SELECT 1 FROM v2_workflows w WHERE w.id = workflow_id AND w.tenant_id = $1 AND w.deleted_at IS NULL)`,
 		tenant, id, snapshotID).Scan(&graph)
 	err = workflowError("read workflow snapshot graph", err)
 	if errors.Is(err, ErrNotFound) {
