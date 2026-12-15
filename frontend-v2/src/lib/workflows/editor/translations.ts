@@ -140,7 +140,7 @@ export const workflowEditorTranslations = {
     "settings.workflow.noWorkflows": "没有匹配的工作流",
     "settings.workflow.deleteWorkflowTitle": "删除“{{name}}”？",
     "settings.workflow.deleteWorkflowDescription":
-      "归档后，该工作流及其运行不再出现在列表中。已有运行仍可通过运行链接查看，冻结的图不会改变。此操作无法撤销。",
+      "删除后，该工作流及其运行不再出现在列表中。已有运行仍可通过运行链接查看，冻结的图不会改变。此操作无法撤销。",
     "settings.workflow.emptyTitle": "还没有工作流",
     "settings.workflow.emptyDescription":
       "新建或导入一个工作流，开始在画布中编排节点。",
@@ -793,7 +793,7 @@ export const workflowEditorTranslations = {
     "settings.workflow.noWorkflows": "No matching workflows",
     "settings.workflow.deleteWorkflowTitle": "Delete “{{name}}”?",
     "settings.workflow.deleteWorkflowDescription":
-      "Archiving hides this workflow and its runs from lists. Existing runs remain available through their run links, and their frozen graphs do not change. This cannot be undone.",
+      "Deleting hides this workflow and its runs from lists. Existing runs remain available through their run links, and their frozen graphs do not change. This cannot be undone.",
     "settings.workflow.emptyTitle": "No workflows yet",
     "settings.workflow.emptyDescription":
       "Create or import a workflow to start arranging nodes on the canvas.",

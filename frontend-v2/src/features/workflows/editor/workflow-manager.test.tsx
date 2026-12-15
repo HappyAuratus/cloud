@@ -32,7 +32,7 @@ describe("WorkflowManager archive confirmation", () => {
     await user.click(screen.getByRole("button", { name: "打开巡检的操作菜单" }));
     await user.click(await screen.findByRole("menuitem", { name: "删除" }));
     const dialog = await screen.findByRole("alertdialog");
-    expect(dialog).toHaveTextContent("归档后，该工作流及其运行不再出现在列表中");
+    expect(dialog).toHaveTextContent("删除后，该工作流及其运行不再出现在列表中");
     expect(dialog).toHaveTextContent("已有运行仍可通过运行链接查看，冻结的图不会改变");
     expect(dialog).not.toHaveTextContent("永久删除");
 

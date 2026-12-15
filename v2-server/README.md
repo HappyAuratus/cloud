@@ -634,14 +634,14 @@ not execute these kinds: `crates/application/src/workflow_run/engine/node_type.r
 | `POST …/workflows/analyze` | 分析编辑器提交的图，不保存：未参与执行的节点、无法识别的节点类型，以及 v2 新增的两项——`unappliedSettings`（每个 Agent 节点保存了但运行不应用的设置，可达和备用节点都列）与 `unsupportedNodes`（执行路径上启动会拒绝的已知类型节点，即 `prompt` / `tool`；没有根 Start 时为空） |
 | `GET …/workflows/{wid}` | 定义、草稿与当前活跃版本（未发布为 `null`） |
 | `PUT …/workflows/{wid}` | 改名，保留身份与快照 |
-| `DELETE …/workflows/{wid}` | 软删定义及其所有版本，之后名字可复用 |
+| `DELETE …/workflows/{wid}` | 只归档定义，不删除快照或运行，之后名字可复用 |
 | `GET`/`PUT …/workflows/{wid}/draft` | 读取或整份替换草稿；保存不校验，未完成的画布也能留 |
 | `POST …/workflows/{wid}/publish` | `version` 为 `null` 时自动生成 `v{毫秒}`（冲突时 `v{毫秒}-{n}`）；用户版本不得是 `draft`、不超过 128 字节且可作为单个路径段 |
 | `GET …/workflows/{wid}/versions` | 已发布版本（不含草稿），最新在前 |
 | `GET`/`DELETE …/workflows/{wid}/versions/{version}` | 读取一个版本（`draft` 也可读）或软删；活跃版本与草稿拒绝删除，已删版本的版本名可重新发布 |
 | `POST …/workflows/{wid}/activate` | 把历史版本设为活跃版本，并同步其图到草稿；返回草稿 |
 | `POST …/workflows/{wid}/rollback` | 把历史版本的图灌回草稿，不动活跃指针；返回草稿 |
-| `GET …/workflows/{wid}/snapshots/{sid}` | 按快照身份读取，供运行历史引用 |
+| `GET …/workflows/{wid}/snapshots/{sid}` | 按快照身份读取定义下的快照；定义归档后隐藏（运行冻结图另由 `GET …/workflow-runs/{rid}/snapshot` 提供） |
 
 写操作按定义行加锁串行：发布在同一事务里读草稿、校验并冻结，避免校验过的图和冻结的图不是同一份。请求体限制 6 MiB、拒绝未知字段；响应错误沿用 Cloud 的 `{code, params, requestId}`，领域错误码与 desktop 一致（如 `workflow_name_conflict`、`workflow_version_already_exists`、`workflow_cannot_delete_active_version`、`workflow_run_graph_parse`）。`workflow_name_conflict` 只用于手动创建或重命名工作流；工作流插件导入遇到同名定义会自动改名，不返回该错误。
 
@@ -677,7 +677,7 @@ not execute these kinds: `crates/application/src/workflow_run/engine/node_type.r
 
 - **冻结与身份**：`triggerKind`/`triggerRef` 记录手动或定时触发的稳定身份，定时侧只创建与跟踪，不复制图校验或引擎；运行与节点身份稳定，Loop 轮次是 `v2_workflow_scopes` 的一行（同一 Loop 同时最多一个活动轮），Iteration 轮次是节点行的 `iteration`（0 基）。
 - **attempt 就是软删行**：失败尝试把节点行软删，再插入下一次尝试；同一 `(scope, node, 迭代轮)` 只允许一行未删记录，数据库唯一索引兜住并发派发。
-- **归档与引用保护**：`DELETE …/workflows/{wid}` 只归档定义，不删除快照或运行，也不因已有运行而拒绝。定义详情、版本目录和该定义的运行列表随归档隐藏；按项目和按租户的运行列表也排除已归档定义的运行。活跃租户成员仍可按运行 ID 读取详情、节点和冻结图，任务页的运行关联保留；显式删除运行仍使该运行不可读。运行冻结的版本不能被单独删除（`400 workflow_snapshot_in_use`）。运行中或还有未完成节点的运行拒删（`400 workflow_run_active`），避免删掉执行桥仍在写的会话行。归档不阻断已受理运行的执行，调度仍按冻结快照推进。
+- **归档与引用保护**：`DELETE …/workflows/{wid}` 只归档定义，不删除快照或运行，也不因已有运行而拒绝。定义详情、版本目录和该定义的运行列表随归档隐藏；按项目和按租户的运行列表也排除已归档定义的运行。活跃租户成员仍可按运行 ID 读取详情、节点和冻结图，任务页的运行关联保留；显式删除运行仍使该运行不可读。运行冻结的版本不能被单独删除（`400 workflow_snapshot_in_use`）。运行中或还有未完成节点的运行拒删（`400 workflow_run_active`），避免删掉执行桥仍在写的会话行。归档不阻断已受理运行的执行，调度仍按冻结快照推进；已有运行的运行级操作在归档后仍可用：pending 运行可以 start，失败或已取消的运行可以 resume，也可以 cancel，已结束的运行可以 delete。
 - **交互节点接口不在正式契约里**：`api/openapi.json` 在节点级只有 `GET …/runs/{rid}/nodes/{nodeId}/session`，没有发消息和停止本轮，所以 `turns`、`stop` 只在 v2，是 Cloud 的候选接口。The interactive routes are v2-only: Cloud's `api/openapi.json` has only `GET …/runs/{rid}/nodes/{nodeId}/session` at node level, so `turns` and `stop` are candidates for Cloud.
 - **执行桥接缝**：`server.Options.WorkflowRuns`（`server.WorkflowRunHost`）由执行桥实现、在 `main` 注入；未注入时 start/cancel/input/complete 返回 `503 workflow_run_host_unavailable`，定义与历史读取照常。续跑是同一个执行桥上可选的 `server.WorkflowRunResumer`，没有实现它时 resume 与 resume-preview 同样返回 503；拒绝用 `*server.WorkflowRunNotResumable` 带出拒绝原因。HTTP 只做登录/成员校验、严格解码和错误码映射，派发、停止确认、会话与对话历史都留在执行桥；拒绝用 server 包的哨兵错误表达（`ErrWorkflowRunNotStartable`、`ErrWorkflowRunNotEditable`、`ErrWorkflowNodeNotAwaitingInput`、`ErrWorkflowNodeNotFound`、`ErrWorkflowRunStopUnconfirmed`、`WorkflowRunInputInvalid`）。
 - **进程内存储端口**：执行桥直接调用 store 上的状态转移，不经 HTTP——`StartWorkflowRun`、`CreateWorkflowNodeRun`、`BindWorkflowNodeSession`、`CompleteWorkflowNodeRun`、`FailWorkflowNodeRun`（失败 attempt 号在同一事务里分配，payload 由领域构造）、`RetryWorkflowNodeRun`（失败行软删 + 插入等待运行的下一 attempt，编号连续）、`WakeWorkflowNodeRun`（唤醒等待的重试，重复唤醒 no-op）、`ResumeWorkflowEngineRun`（从失败处继续：运行锁内按领域给出的计划软删节点行、关闭被清 Loop 的轮次、清 payload，运行回到 running；缺省发起人时在同一事务提交前补记）、`FinishWorkflowRun`（以失败结束时同一事务取消等待中的重试）、`AbandonWorkflowRetryWait`（运行已结束时收尾单个等待行）、`CancelWorkflowRun`（同一事务里收尾活动 Loop 轮次并去掉等待中重试的 `retry_wait`）、`StartWorkflowLoopRound`（同一 Loop 只允许一个活动轮）、`SettleWorkflowLoopRound`（重复结算同状态为 no-op）、`DeleteWorkflowRun`。节点完成对已终态尝试是 no-op，取消对已取消运行幂等。取消也接受 `pending` 运行（desktop 只接受 `running`，其余返回 `NotActive`）：v2 的取消是用户可重试的操作，执行桥确认停止前重复调用必须返回同一个已取消运行，排队中的运行也要能直接从页面撤掉。
