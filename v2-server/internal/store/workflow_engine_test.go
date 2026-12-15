@@ -158,6 +158,19 @@ func TestWorkflowEngineFinishesAfterDefinitionArchive(t *testing.T) {
 	if err := s.DeleteWorkflow(ctx, tenant, running.WorkflowID); err != nil {
 		t.Fatalf("archive running definition: %v", err)
 	}
+	// The engine resolves the frozen graph rather than the definition, so an in-flight node on an
+	// archived run still reads its context and completes before the run finishes.
+	engineRun, err := s.WorkflowEngineContext(ctx, running.ID)
+	if err != nil || engineRun.Run.Status != store.WorkflowStatusRunning || engineRun.Graph != graphA {
+		t.Fatalf("engine context after archive = %+v %v", engineRun, err)
+	}
+	activeNodes, err := s.WorkflowEngineNodeRuns(ctx, running.ID)
+	if err != nil || len(activeNodes) != 1 {
+		t.Fatalf("running entry after archive = %+v %v", activeNodes, err)
+	}
+	if advanced, err := s.CompleteWorkflowEngineNode(ctx, running.ID, activeNodes[0].ID, &answer, keep, func(raw []byte, _ store.WorkflowNodeRun) ([]byte, error) { return raw, nil }); err != nil || !advanced {
+		t.Fatalf("complete in-flight node after archive = %v %v", advanced, err)
+	}
 	if err := s.FinishWorkflowEngineRun(ctx, running.ID, &output); err != nil {
 		t.Fatalf("finish already-running archived run: %v", err)
 	}
