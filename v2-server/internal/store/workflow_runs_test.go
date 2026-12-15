@@ -114,7 +114,7 @@ func TestWorkflowRunFreezesPublishedVersion(t *testing.T) {
 	}
 }
 
-func TestWorkflowDeletionProtectsRunReferences(t *testing.T) {
+func TestWorkflowArchiveKeepsRunReferences(t *testing.T) {
 	s := storetest.Open(t)
 	user, tenant := storetest.Login(t, s, "reference-owner")
 	ctx := context.Background()
@@ -138,14 +138,40 @@ func TestWorkflowDeletionProtectsRunReferences(t *testing.T) {
 	if _, err := s.DeleteWorkflowSnapshot(ctx, tenant, w.ID, "v1"); !errors.Is(err, store.ErrWorkflowSnapshotInUse) {
 		t.Fatalf("delete referenced version = %v", err)
 	}
-	if err := s.DeleteWorkflow(ctx, tenant, w.ID); !errors.Is(err, store.ErrWorkflowActiveRuns) {
-		t.Fatalf("delete referenced workflow = %v", err)
+	if err := s.DeleteWorkflow(ctx, tenant, w.ID); err != nil {
+		t.Fatalf("archive referenced workflow: %v", err)
 	}
-	// The active version keeps its own refusal.
-	if _, err := s.DeleteWorkflowSnapshot(ctx, tenant, w.ID, "v2"); !errors.Is(err, store.ErrWorkflowActiveVersion) {
-		t.Fatalf("delete active version = %v", err)
+	if _, err := s.Workflow(ctx, tenant, w.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("archived definition is still readable: %v", err)
 	}
-
+	if history, err := s.WorkflowRuns(ctx, tenant, w.ID, ""); err != nil || len(history) != 0 {
+		t.Fatalf("archived definition history = %+v %v, want an empty list", history, err)
+	}
+	for name, runs := range map[string][]store.WorkflowRunSummary{
+		"project": mustWorkflowRuns(t, s, tenant, "", project.ID),
+		"tenant":  mustWorkflowRuns(t, s, tenant, "", ""),
+	} {
+		for _, row := range runs {
+			if row.ID == run.ID {
+				t.Fatalf("%s run list still includes archived definition run %+v", name, row)
+			}
+		}
+	}
+	kept, err := s.WorkflowRun(ctx, tenant, run.ID)
+	if err != nil || kept.ID != run.ID || kept.SnapshotID != v1.ID || kept.Status != store.WorkflowStatusPending {
+		t.Fatalf("run after archive = %+v %v", kept, err)
+	}
+	archivedSnapshot, err := s.WorkflowRunSnapshot(ctx, tenant, run.ID)
+	if err != nil || archivedSnapshot.ID != v1.ID || archivedSnapshot.Graph != v1.Graph {
+		t.Fatalf("frozen graph after archive = %+v %v", archivedSnapshot, err)
+	}
+	const foreignTenant = "00000000-0000-0000-0000-000000000000"
+	if _, err := s.WorkflowRun(ctx, foreignTenant, run.ID); !errors.Is(err, store.ErrWorkflowRunNotFound) {
+		t.Fatalf("foreign tenant reads archived run: %v", err)
+	}
+	if _, err := s.WorkflowRunSnapshot(ctx, foreignTenant, run.ID); !errors.Is(err, store.ErrWorkflowRunNotFound) {
+		t.Fatalf("foreign tenant reads archived graph: %v", err)
+	}
 	// A started run is still working; deleting it would abandon its live node.
 	if _, err := s.StartWorkflowRun(ctx, tenant, run.ID); err != nil {
 		t.Fatal(err)
@@ -157,18 +183,28 @@ func TestWorkflowDeletionProtectsRunReferences(t *testing.T) {
 		t.Fatalf("delete unknown run = %v", err)
 	}
 
-	// A pending run has no work in flight: deleting it releases its frozen version and definition.
-	released, releasedVersion := publishedWorkflow(t, s, tenant, "可释放", "v1")
-	releasedRun, err := s.CreateWorkflowRun(ctx, tenant, released.ID, releasedVersion.ID, store.WorkflowRunInput{ProjectID: project.ID})
+	// Explicit run deletion remains separate from archiving its definition.
+	if _, err := s.FinishWorkflowRun(ctx, tenant, run.ID, store.WorkflowStatusSucceeded, nil, nil); err != nil {
+		t.Fatalf("finish run before explicit deletion: %v", err)
+	}
+	if err := s.DeleteWorkflowRun(ctx, tenant, run.ID); err != nil {
+		t.Fatalf("delete finished run: %v", err)
+	}
+	if _, err := s.WorkflowRun(ctx, tenant, run.ID); !errors.Is(err, store.ErrWorkflowRunNotFound) {
+		t.Fatalf("deleted run is still readable: %v", err)
+	}
+	if _, err := s.WorkflowRunSnapshot(ctx, tenant, run.ID); !errors.Is(err, store.ErrWorkflowRunNotFound) {
+		t.Fatalf("deleted run graph is still readable: %v", err)
+	}
+}
+
+func mustWorkflowRuns(t *testing.T, s *store.Store, tenant, workflowID, projectID string) []store.WorkflowRunSummary {
+	t.Helper()
+	runs, err := s.WorkflowRuns(context.Background(), tenant, workflowID, projectID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DeleteWorkflowRun(ctx, tenant, releasedRun.ID); err != nil {
-		t.Fatalf("delete pending run: %v", err)
-	}
-	if err := s.DeleteWorkflow(ctx, tenant, released.ID); err != nil {
-		t.Fatalf("delete workflow after releasing its only run: %v", err)
-	}
+	return runs
 }
 
 func TestWorkflowRunReadsNodesAndScopes(t *testing.T) {
@@ -341,9 +377,9 @@ func TestWorkflowNodeDispatchCreatesOneLiveAttempt(t *testing.T) {
 	}
 }
 
-// TestWorkflowRunCreationAndDeletionSerialize proves the definition row lock keeps a run and its
-// frozen snapshot from being orphaned: either the run exists and deletion is refused, or deletion
-// wins and creation finds no definition.
+// TestWorkflowRunCreationAndDeletionSerialize proves the definition row lock orders admission
+// before archive: either creation wins and its run remains readable, or archive wins and creation
+// finds no definition. Both may succeed, but archive must not hide an admitted run.
 func TestWorkflowRunCreationAndDeletionSerialize(t *testing.T) {
 	s := storetest.Open(t)
 	user, tenant := storetest.Login(t, s, "serialize-owner")
@@ -352,11 +388,12 @@ func TestWorkflowRunCreationAndDeletionSerialize(t *testing.T) {
 		ctx := context.Background()
 		w, _ := publishedWorkflow(t, s, tenant, "串行"+string(rune('a'+i)), "v1")
 		var createErr, deleteErr error
+		var created store.WorkflowRun
 		var wg sync.WaitGroup
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			_, createErr = s.CreateWorkflowRun(ctx, tenant, w.ID, "", store.WorkflowRunInput{ProjectID: project.ID})
+			created, createErr = s.CreateWorkflowRun(ctx, tenant, w.ID, "", store.WorkflowRunInput{ProjectID: project.ID})
 		}()
 		go func() {
 			defer wg.Done()
@@ -366,8 +403,9 @@ func TestWorkflowRunCreationAndDeletionSerialize(t *testing.T) {
 
 		switch {
 		case createErr == nil && deleteErr == nil:
-			t.Fatalf("round %d: deleted a definition whose run was created", i)
-		case createErr == nil && errors.Is(deleteErr, store.ErrWorkflowActiveRuns):
+			if _, err := s.WorkflowRun(ctx, tenant, created.ID); err != nil {
+				t.Fatalf("round %d: archive hid an admitted run: %v", i, err)
+			}
 		case errors.Is(createErr, store.ErrNotFound) && deleteErr == nil:
 		default:
 			t.Fatalf("round %d: create=%v delete=%v", i, createErr, deleteErr)

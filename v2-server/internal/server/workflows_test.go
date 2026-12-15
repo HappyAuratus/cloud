@@ -23,6 +23,7 @@ import (
 	"github.com/wanglongan587/cloud/v2-server/internal/server"
 	"github.com/wanglongan587/cloud/v2-server/internal/store"
 	"github.com/wanglongan587/cloud/v2-server/internal/store/storetest"
+	"github.com/wanglongan587/cloud/v2-server/internal/taskworkflow"
 	wf "github.com/wanglongan587/cloud/v2-server/internal/workflow"
 )
 
@@ -73,6 +74,13 @@ func workflowServerWithClient(t *testing.T, mutate func(*server.Options)) (workf
 	if mutate != nil {
 		mutate(&opts)
 	}
+	// Task history has its own candidate contract, but the real host still settles its links.
+	// Install it after test mutations so a workflow test can read task links without a nil host.
+	if opts.TaskWorkflows == nil {
+		host := taskworkflow.New(s, workflowTaskHTTPPort{})
+		t.Cleanup(host.Close)
+		opts.TaskWorkflows = host
+	}
 	srv := httptest.NewServer(server.New(s, opts))
 	t.Cleanup(srv.Close)
 	jar, _ := cookiejar.New(nil)
@@ -85,7 +93,18 @@ func workflowServerWithClient(t *testing.T, mutate func(*server.Options)) (workf
 	if err := doc.Validate(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	taskDoc, err := openapi3.NewLoader().LoadFromFile(filepath.Join("..", "..", "task-workflows.openapi.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := taskDoc.Validate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	routes, err := legacy.NewRouter(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskRoutes, err := legacy.NewRouter(taskDoc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,6 +133,9 @@ func workflowServerWithClient(t *testing.T, mutate func(*server.Options)) (workf
 		raw, _ := io.ReadAll(res.Body)
 		if strings.HasPrefix(path, "/api/v2") {
 			route, params, err := routes.FindRoute(req)
+			if err != nil {
+				route, params, err = taskRoutes.FindRoute(req)
+			}
 			if err != nil {
 				t.Fatal(err)
 			}

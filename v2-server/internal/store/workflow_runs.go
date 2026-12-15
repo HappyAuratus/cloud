@@ -39,8 +39,6 @@ var (
 	ErrStarterUnavailable = errors.New("workflow run starter is unavailable")
 	// ErrWorkflowSnapshotInUse reports a snapshot a live run froze.
 	ErrWorkflowSnapshotInUse = errors.New("workflow snapshot is in use")
-	// ErrWorkflowActiveRuns reports a definition a live run still references.
-	ErrWorkflowActiveRuns = errors.New("workflow has live runs")
 	// ErrWorkflowRunActive reports a run that still has work in flight.
 	ErrWorkflowRunActive = errors.New("workflow run is active")
 	// ErrWorkflowRunTriggerTaken reports a scheduled trigger that already created its run.
@@ -464,8 +462,9 @@ func (s *Store) DeleteWorkflowRun(ctx context.Context, tenant, runID string) err
 	})
 }
 
-// WorkflowRuns lists live runs of one definition, one project, or the whole tenant, oldest first as
-// desktop's run list orders them. Empty filters mean "no filter".
+// WorkflowRuns lists live runs of live definitions, optionally filtered by definition or project,
+// oldest first as desktop's run list orders them. Empty filters mean "no filter". Archiving a
+// definition removes its runs from these lists, not from tenant-authorized reads by run ID.
 func (s *Store) WorkflowRuns(ctx context.Context, tenant, workflowID, projectID string) ([]WorkflowRunSummary, error) {
 	var workflowFilter, projectFilter any
 	if workflowID != "" {
@@ -479,6 +478,7 @@ func (s *Store) WorkflowRuns(ctx context.Context, tenant, workflowID, projectID 
 			COALESCE(r.started_by::text, ''), COALESCE(u.display_name, ''),
 			r.started_at, r.finished_at, r.created_at
 		FROM v2_workflow_runs r
+		JOIN v2_workflows w ON w.id = r.workflow_id AND w.tenant_id = r.tenant_id AND w.deleted_at IS NULL
 		LEFT JOIN v2_workflow_snapshots s ON s.id = r.snapshot_id
 		LEFT JOIN users u ON u.id = r.started_by
 		WHERE r.tenant_id = $1 AND r.deleted_at IS NULL
@@ -501,7 +501,8 @@ func (s *Store) WorkflowRuns(ctx context.Context, tenant, workflowID, projectID 
 	return summaries, nil
 }
 
-// WorkflowRun reads one live run in the tenant.
+// WorkflowRun reads one live run in the tenant, including a run whose definition is archived.
+// Explicit run deletion remains a separate boundary.
 func (s *Store) WorkflowRun(ctx context.Context, tenant, runID string) (WorkflowRun, error) {
 	return scanWorkflowRunWithStarter(s.pool.QueryRow(ctx, `
 		SELECT r.id, r.tenant_id, r.workflow_id, r.snapshot_id, r.project_id, r.name, `+derivedRunStatus+`,
