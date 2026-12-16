@@ -226,7 +226,7 @@ export function useRenameWorkflow() {
   });
 }
 
-/** Soft-deletes one workflow and cascades to its snapshots. */
+/** Archives one workflow without deleting its snapshots or runs. */
 export function useDeleteWorkflow() {
   const client = useContractsClient();
   const queryClient = useQueryClient();

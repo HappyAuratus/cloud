@@ -133,6 +133,53 @@ test('real task links, three workflow kinds, explicit handling and a readable 39
   await page.screenshot({ path: '../.tmp/screens/task-workspace-390.png', fullPage: true })
 })
 
+test('archiving a definition hides its runs from lists but keeps the task run link readable', async ({ page }, testInfo) => {
+  test.setTimeout(90_000)
+  await page.goto('/collaboration')
+  await signIn(page)
+  const tid = (await (await page.request.get('/api/v1/me/tenants')).json()).items[0].id
+  const user = (await (await page.request.get('/api/v1/me')).json()).id
+  const base = `/api/v2/tenants/${tid}`
+  const projectId = (await (await page.request.get(`${base}/projects`)).json()).items[0].id
+  const suffix = crypto.randomUUID().slice(0, 8)
+  const workflowName = `归档后仍可回看 ${suffix}`
+  const workflowId = await publish(page, base, workflowName, graph([
+    { id: 'start', data: { kind: 'start', inputVariables: [{ name: 'branch', valueType: 'string', value: 'main' }] } },
+    { id: 'output', data: { kind: 'output', outputs: [{ name: 'result', variableSelector: ['start', 'branch'] }] } },
+  ]))
+  const created = await page.request.post(`${base}/tasks`, { data: { title: `归档回看 ${suffix}`, projectId, assignee: { type: 'human', id: user } } })
+  expect(created.status()).toBe(201)
+  const taskId = (await created.json()).id
+  const started = await page.request.post(`${base}/tasks/${taskId}/workflow-runs`, { data: { workflowId, input: '归档后仍要能回看。' }, headers: { 'Idempotency-Key': `archive-${suffix}` } })
+  expect(started.status(), await started.text()).toBe(201)
+  const runId = (await started.json()).workflowRunId
+  await expect.poll(async () => (await (await page.request.get(`${base}/workflow-runs/${runId}`)).json()).run.status).toBe('succeeded')
+
+  const archived = await page.request.delete(`${base}/workflows/${workflowId}`)
+  expect(archived.status(), await archived.text()).toBe(200)
+  expect((await page.request.get(`${base}/workflows/${workflowId}`)).status()).toBe(404)
+  expect((await page.request.get(`${base}/workflows/${workflowId}/runs`)).status()).toBe(404)
+  for (const path of [`${base}/workflow-runs`, `${base}/workflow-runs?projectId=${projectId}`]) {
+    const listed = await (await page.request.get(path)).json()
+    expect(listed.runs.some((run: { id: string }) => run.id === runId)).toBe(false)
+  }
+  const detail = await page.request.get(`${base}/workflow-runs/${runId}`)
+  expect(detail.status()).toBe(200)
+  expect((await detail.json()).run).toMatchObject({ id: runId, taskId, taskLink: 'handle', status: 'succeeded' })
+  const frozen = await page.request.get(`${base}/workflow-runs/${runId}/snapshot`)
+  expect(frozen.status()).toBe(200)
+  expect((await frozen.json()).snapshot.version).toBe('v1')
+  const history = await (await page.request.get(`${base}/tasks/${taskId}/workflow-runs`)).json()
+  expect(history.items).toEqual([expect.objectContaining({ workflowRunId: runId, kind: 'handle', workflowName, deleted: false })])
+
+  await page.goto(`/collaboration/tasks/${taskId}?tab=workflows&workflow=${runId}`)
+  await expect(page.getByRole('region', { name: '工作流运行' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: workflowName })).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('archived-task-run.png'), fullPage: true })
+  await page.getByRole('button', { name: '返回工作流列表' }).click()
+  await expect(page.getByRole('list', { name: '工作流运行记录' }).getByRole('button', { name: new RegExp(`查看工作流运行 ${workflowName}`) })).toBeVisible()
+})
+
 test('the starter stops real handling from the task tab and can immediately move the refreshed task', async ({ page }) => {
   test.setTimeout(180_000)
   await page.goto('/collaboration')

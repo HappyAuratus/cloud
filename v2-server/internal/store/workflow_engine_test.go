@@ -119,6 +119,66 @@ func normalize(t *testing.T, raw []byte) []byte {
 	return out
 }
 
+func TestWorkflowEngineFinishesAfterDefinitionArchive(t *testing.T) {
+	s := storetest.Open(t)
+	user, tenant := storetest.Login(t, s, "engine-archive")
+	ctx := context.Background()
+	run := pendingRun(t, s, user, tenant, "归档后继续")
+	if err := s.DeleteWorkflow(ctx, tenant, run.WorkflowID); err != nil {
+		t.Fatalf("archive pending definition: %v", err)
+	}
+	if started, err := s.StartWorkflowEngineRun(ctx, run.ID, store.WorkflowEngineStart{NodeID: "start", NodeType: "start"}, keep); err != nil || !started {
+		t.Fatalf("start archived pending run = %v %v", started, err)
+	}
+	nodes, err := s.WorkflowEngineNodeRuns(ctx, run.ID)
+	if err != nil || len(nodes) != 1 {
+		t.Fatalf("entry attempt after archive = %+v %v", nodes, err)
+	}
+	answer := "归档前的图仍给出回答"
+	if advanced, err := s.CompleteWorkflowEngineNode(ctx, run.ID, nodes[0].ID, &answer, keep, func(raw []byte, _ store.WorkflowNodeRun) ([]byte, error) { return raw, nil }); err != nil || !advanced {
+		t.Fatalf("complete archived run node = %v %v", advanced, err)
+	}
+	output := `{"answer":"归档前的图仍给出回答"}`
+	if err := s.FinishWorkflowEngineRun(ctx, run.ID, &output); err != nil {
+		t.Fatalf("finish archived run: %v", err)
+	}
+	finished, err := s.WorkflowRun(ctx, tenant, run.ID)
+	if err != nil || finished.Status != store.WorkflowStatusSucceeded || finished.Output == nil || *finished.Output != output || finished.FinishedAt == nil {
+		t.Fatalf("finished archived run = %+v %v", finished, err)
+	}
+	frozen, err := s.WorkflowRunSnapshot(ctx, tenant, run.ID)
+	if err != nil || frozen.Graph != graphA {
+		t.Fatalf("frozen graph after execution = %+v %v", frozen, err)
+	}
+
+	running := pendingRun(t, s, user, tenant, "在途归档")
+	if started, err := s.StartWorkflowEngineRun(ctx, running.ID, store.WorkflowEngineStart{NodeID: "start", NodeType: "start"}, keep); err != nil || !started {
+		t.Fatalf("start second run = %v %v", started, err)
+	}
+	if err := s.DeleteWorkflow(ctx, tenant, running.WorkflowID); err != nil {
+		t.Fatalf("archive running definition: %v", err)
+	}
+	// The engine resolves the frozen graph rather than the definition, so an in-flight node on an
+	// archived run still reads its context and completes before the run finishes.
+	engineRun, err := s.WorkflowEngineContext(ctx, running.ID)
+	if err != nil || engineRun.Run.Status != store.WorkflowStatusRunning || engineRun.Graph != graphA {
+		t.Fatalf("engine context after archive = %+v %v", engineRun, err)
+	}
+	activeNodes, err := s.WorkflowEngineNodeRuns(ctx, running.ID)
+	if err != nil || len(activeNodes) != 1 {
+		t.Fatalf("running entry after archive = %+v %v", activeNodes, err)
+	}
+	if advanced, err := s.CompleteWorkflowEngineNode(ctx, running.ID, activeNodes[0].ID, &answer, keep, func(raw []byte, _ store.WorkflowNodeRun) ([]byte, error) { return raw, nil }); err != nil || !advanced {
+		t.Fatalf("complete in-flight node after archive = %v %v", advanced, err)
+	}
+	if err := s.FinishWorkflowEngineRun(ctx, running.ID, &output); err != nil {
+		t.Fatalf("finish already-running archived run: %v", err)
+	}
+	if got, err := s.WorkflowRun(ctx, tenant, running.ID); err != nil || got.Status != store.WorkflowStatusSucceeded {
+		t.Fatalf("already-running archived run = %+v %v", got, err)
+	}
+}
+
 func TestWorkflowEngineCompleteFoldsAndIgnoresLateCallbacks(t *testing.T) {
 	s := storetest.Open(t)
 	user, tenant := storetest.Login(t, s, "engine-complete")

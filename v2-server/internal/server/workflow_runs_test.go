@@ -107,22 +107,16 @@ func TestWorkflowRunsOverHTTP(t *testing.T) {
 	if got := splitDetail["run"].(map[string]any); status != 200 || got["taskId"] != task.ID || got["taskLink"] != "decomposition" {
 		t.Fatalf("decomposition link in run detail: %d %v", status, splitDetail)
 	}
-	if err := s.DeleteWorkflowRun(ctx, tid, splitRun); err != nil {
-		t.Fatal(err)
-	}
 	status, plainDetail := call("GET", "/api/v2/tenants/"+tid+"/workflow-runs/"+runID, nil)
 	if got := plainDetail["run"].(map[string]any); status != 200 || got["taskId"] != nil || got["taskLink"] != nil {
 		t.Fatalf("an unowned run reports a task link: %d %v", status, plainDetail)
 	}
-	if err := s.DeleteWorkflowRun(ctx, tid, owned); err != nil {
-		t.Fatal(err)
-	}
 	_, byProject := call("GET", "/api/v2/tenants/"+tid+"/workflow-runs?projectId="+project.ID, nil)
-	if len(byProject["runs"].([]any)) != 1 {
+	if len(byProject["runs"].([]any)) != 3 {
 		t.Fatalf("project runs = %v", byProject)
 	}
 
-	// A live run freezes v1: neither that version nor the definition may disappear under it.
+	// Archiving hides the definition and its history without deleting the run or its frozen graph.
 	if status, _ := call("POST", base+"/"+id+"/publish", map[string]any{"version": "v2"}); status != 200 {
 		t.Fatalf("publish v2 = %d", status)
 	}
@@ -130,12 +124,46 @@ func TestWorkflowRunsOverHTTP(t *testing.T) {
 	if status != 400 || failure["code"] != "workflow_snapshot_in_use" {
 		t.Fatalf("delete referenced version = %d %v", status, failure)
 	}
-	status, failure = call("DELETE", base+"/"+id, nil)
-	if status != 400 || failure["code"] != "workflow_active_runs" {
-		t.Fatalf("delete referenced workflow = %d %v", status, failure)
+	if status, archived := call("DELETE", base+"/"+id, nil); status != 200 || archived["workflowId"] != id {
+		t.Fatalf("archive referenced workflow = %d %v", status, archived)
+	}
+	status, failure = call("GET", base+"/"+id+"/runs", nil)
+	if status != 404 || failure["code"] != "workflow_not_found" {
+		t.Fatalf("archived definition history = %d %v", status, failure)
+	}
+	for _, path := range []string{"/workflow-runs?projectId=" + project.ID, "/workflow-runs"} {
+		status, listed := call("GET", "/api/v2/tenants/"+tid+path, nil)
+		if status != 200 {
+			t.Fatalf("list runs after archive = %d %v", status, listed)
+		}
+		for _, item := range listed["runs"].([]any) {
+			if row := item.(map[string]any); row["id"] == runID || row["id"] == owned || row["id"] == splitRun {
+				t.Fatalf("archived definition remains in %s: %v", path, row)
+			}
+		}
+	}
+	status, archivedDetail := call("GET", "/api/v2/tenants/"+tid+"/workflow-runs/"+runID, nil)
+	if status != 200 || archivedDetail["run"].(map[string]any)["id"] != runID {
+		t.Fatalf("run detail after archive = %d %v", status, archivedDetail)
+	}
+	status, taskHistory := call("GET", "/api/v2/tenants/"+tid+"/tasks/"+task.ID+"/workflow-runs", nil)
+	if status != 200 {
+		t.Fatalf("task history after archive = %d %v", status, taskHistory)
+	}
+	links := map[string]string{}
+	for _, item := range taskHistory["items"].([]any) {
+		row := item.(map[string]any)
+		links[row["workflowRunId"].(string)] = row["kind"].(string)
+	}
+	if links[owned] != "handle" || links[splitRun] != "decomposition" {
+		t.Fatalf("task links after archive = %v (%v)", links, taskHistory)
+	}
+	status, ownedAfterArchive := call("GET", "/api/v2/tenants/"+tid+"/workflow-runs/"+owned, nil)
+	if got := ownedAfterArchive["run"].(map[string]any); status != 200 || got["taskId"] != task.ID || got["taskLink"] != "handle" {
+		t.Fatalf("task run detail after archive = %d %v", status, ownedAfterArchive)
 	}
 
-	// The run froze v1 even though v2 is now the published version.
+	// The run froze v1 even though v2 was published and the definition is now archived.
 	status, frozen := call("GET", "/api/v2/tenants/"+tid+"/workflow-runs/"+runID+"/snapshot", nil)
 	if status != 200 || frozen["snapshot"].(map[string]any)["version"] != "v1" {
 		t.Fatalf("frozen snapshot = %d %v", status, frozen)
@@ -172,13 +200,16 @@ func TestWorkflowRunsOverHTTP(t *testing.T) {
 	if run["status"] != "awaitingInput" || run["startedAt"] == nil || detail["startedBy"] != me["id"] || run["startedByName"] != "Owner" {
 		t.Fatalf("derived status = %v, started by %v (%v)", run, detail["startedBy"], run["startedByName"])
 	}
+	// The archived run is absent from both lists, while its detail still names the starter.
 	_, byProjectAfterStart := call("GET", "/api/v2/tenants/"+tid+"/workflow-runs?projectId="+project.ID, nil)
-	if got := byProjectAfterStart["runs"].([]any)[0].(map[string]any); got["startedByName"] != "Owner" {
-		t.Fatalf("project runs starter = %v", got)
+	for _, item := range byProjectAfterStart["runs"].([]any) {
+		if item.(map[string]any)["id"] == runID {
+			t.Fatalf("archived run reappeared in project list after start: %v", item)
+		}
 	}
-	_, byWorkflowAfterStart := call("GET", base+"/"+id+"/runs", nil)
-	if got := byWorkflowAfterStart["runs"].([]any)[0].(map[string]any); got["startedByName"] != "Owner" {
-		t.Fatalf("workflow runs starter = %v", got)
+	status, failure = call("GET", base+"/"+id+"/runs", nil)
+	if status != 404 || failure["code"] != "workflow_not_found" {
+		t.Fatalf("archived workflow history after start = %d %v", status, failure)
 	}
 	nodes := detail["nodes"].([]any)
 	if len(nodes) != 1 {
@@ -202,8 +233,8 @@ func TestWorkflowRunsOverHTTP(t *testing.T) {
 		t.Fatalf("malformed run id = %d %v", status, failure)
 	}
 
-	// A run with work in flight cannot be deleted; a pending one can, and then its definition and
-	// frozen version are free again.
+	// A run with work in flight cannot be deleted; a pending one can even after its definition is
+	// archived. Explicit run deletion still removes that run's detail and frozen graph.
 	status, failure = call("DELETE", "/api/v2/tenants/"+tid+"/workflow-runs/"+runID, nil)
 	if status != 400 || failure["code"] != "workflow_run_active" {
 		t.Fatalf("delete running run = %d %v", status, failure)
@@ -228,8 +259,25 @@ func TestWorkflowRunsOverHTTP(t *testing.T) {
 		t.Fatalf("delete released workflow = %d %v", status, deletedWorkflow)
 	}
 
+	status, failure = call("POST", base+"/"+id+"/runs", map[string]any{"projectId": project.ID})
+	if status != 404 || failure["code"] != "workflow_not_found" {
+		t.Fatalf("new run on archived definition = %d %v", status, failure)
+	}
+	if err := s.DeleteWorkflowRun(ctx, tid, splitRun); err != nil {
+		t.Fatal(err)
+	}
+	status, failure = call("GET", "/api/v2/tenants/"+tid+"/workflow-runs/"+splitRun, nil)
+	if status != 404 || failure["code"] != "workflow_run_not_found" {
+		t.Fatalf("explicitly deleted run after archive = %d %v", status, failure)
+	}
+
 	// injectLastFailure=false persists into the pre-start run payload while omitted/true keeps it on.
-	status, noInject := call("POST", base+"/"+id+"/runs", map[string]any{"projectId": project.ID, "injectLastFailure": false})
+	_, live := call("POST", base, map[string]any{"name": "输入开关", "graph": nil})
+	liveID := live["workflow"].(map[string]any)["id"].(string)
+	if status, _ := call("POST", base+"/"+liveID+"/publish", map[string]any{"version": "v1"}); status != 200 {
+		t.Fatalf("publish input-switch workflow = %d", status)
+	}
+	status, noInject := call("POST", base+"/"+liveID+"/runs", map[string]any{"projectId": project.ID, "injectLastFailure": false})
 	if status != 201 {
 		t.Fatalf("create run with injectLastFailure=false = %d %v", status, noInject)
 	}

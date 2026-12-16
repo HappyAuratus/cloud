@@ -278,29 +278,35 @@ func (s *Store) UpdateWorkflowDraft(ctx context.Context, tenant, id, graph strin
 	return draft, err
 }
 
-// WorkflowDraft reads the mutable snapshot of a live definition.
+// WorkflowDraft reads the mutable snapshot of a live definition; an archived definition reads as
+// missing, as it did when archiving soft-deleted its snapshots.
 func (s *Store) WorkflowDraft(ctx context.Context, tenant, id string) (WorkflowSnapshot, error) {
 	return scanWorkflowSnapshot(s.pool.QueryRow(ctx, "SELECT "+workflowSnapshotColumns+`
 		FROM v2_workflow_snapshots
-		WHERE tenant_id = $1 AND workflow_id = $2 AND version = $3 AND deleted_at IS NULL`,
+		WHERE tenant_id = $1 AND workflow_id = $2 AND version = $3 AND deleted_at IS NULL
+		AND EXISTS (SELECT 1 FROM v2_workflows w WHERE w.id = workflow_id AND w.tenant_id = $1 AND w.deleted_at IS NULL)`,
 		tenant, id, WorkflowDraftVersion))
 }
 
-// WorkflowSnapshot reads one snapshot by identity, scoped to its owning definition.
+// WorkflowSnapshot reads one snapshot by identity, scoped to its owning live definition. An
+// archived definition hides its snapshots; runs read their frozen graph through WorkflowRunSnapshot.
 func (s *Store) WorkflowSnapshot(ctx context.Context, tenant, id, snapshotID string) (WorkflowSnapshot, error) {
 	return scanWorkflowSnapshot(s.pool.QueryRow(ctx, "SELECT "+workflowSnapshotColumns+`
 		FROM v2_workflow_snapshots
-		WHERE tenant_id = $1 AND workflow_id = $2 AND id = $3 AND deleted_at IS NULL`,
+		WHERE tenant_id = $1 AND workflow_id = $2 AND id = $3 AND deleted_at IS NULL
+		AND EXISTS (SELECT 1 FROM v2_workflows w WHERE w.id = workflow_id AND w.tenant_id = $1 AND w.deleted_at IS NULL)`,
 		tenant, id, snapshotID))
 }
 
-// WorkflowSnapshotGraph reads only the document of one live snapshot. Callers that judge a large
-// graph and discard it use it instead of WorkflowSnapshot so the row carries nothing else.
+// WorkflowSnapshotGraph reads only the document of one live snapshot of a live definition. Callers
+// that judge a large graph and discard it use it instead of WorkflowSnapshot so the row carries
+// nothing else.
 func (s *Store) WorkflowSnapshotGraph(ctx context.Context, tenant, id, snapshotID string) (string, error) {
 	var graph string
 	err := s.pool.QueryRow(ctx, `
 		SELECT graph FROM v2_workflow_snapshots
-		WHERE tenant_id = $1 AND workflow_id = $2 AND id = $3 AND deleted_at IS NULL`,
+		WHERE tenant_id = $1 AND workflow_id = $2 AND id = $3 AND deleted_at IS NULL
+		AND EXISTS (SELECT 1 FROM v2_workflows w WHERE w.id = workflow_id AND w.tenant_id = $1 AND w.deleted_at IS NULL)`,
 		tenant, id, snapshotID).Scan(&graph)
 	err = workflowError("read workflow snapshot graph", err)
 	if errors.Is(err, ErrNotFound) {
@@ -504,26 +510,13 @@ func (s *Store) DeleteWorkflowSnapshot(ctx context.Context, tenant, id, version 
 	return deleted, err
 }
 
-// DeleteWorkflow soft-deletes a definition with every snapshot it owns. A live run still pins one of
-// those snapshots as its frozen graph, so it refuses instead of orphaning that history.
+// DeleteWorkflow archives a definition without deleting its snapshots or runs. The definition
+// row lock orders this after any admitted creation; run reads keep their own tenant/run scope and
+// frozen snapshot pointer, while definition and run lists exclude the archived definition.
 func (s *Store) DeleteWorkflow(ctx context.Context, tenant, id string) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := lockWorkflow(ctx, tx, tenant, id); err != nil {
 			return err
-		}
-		var referenced bool
-		if err := tx.QueryRow(ctx, `
-			SELECT EXISTS (SELECT 1 FROM v2_workflow_runs
-				WHERE tenant_id = $1 AND workflow_id = $2 AND deleted_at IS NULL)`, tenant, id).Scan(&referenced); err != nil {
-			return workflowError("check run references", err)
-		}
-		if referenced {
-			return ErrWorkflowActiveRuns
-		}
-		if _, err := tx.Exec(ctx, `
-			UPDATE v2_workflow_snapshots SET deleted_at = now()
-			WHERE tenant_id = $1 AND workflow_id = $2 AND deleted_at IS NULL`, tenant, id); err != nil {
-			return workflowError("delete workflow snapshots", err)
 		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE v2_workflows SET deleted_at = now(), updated_at = now()
