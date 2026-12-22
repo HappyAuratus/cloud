@@ -5,6 +5,15 @@ import "testing"
 func TestOperationWaitMigrationPreservesLegacyExecutionAndDefaults(t *testing.T) {
 	s := operationWaitDBThrough(t, "0073_member_join_provenance.sql")
 	a := seedOperationWait(t, s, true)
+	// Current Control also checks the lease process instance added by 0076. Add only that later
+	// lease column as fixture so the clone execution is seeded before 0074 is replayed.
+	leaseSchema, err := migrations.ReadFile("migrations/0076_controller_lease_instance.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Pool.Exec(string(leaseSchema)); err != nil {
+		t.Fatal(err)
+	}
 	seedControllerLease(t, s)
 	operationWaitClaim(t, s)
 	execution := operationWaitDispatch(t, s, a)

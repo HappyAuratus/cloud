@@ -6,7 +6,7 @@ SQL is embedded in the binary through `embed.FS` in `core/store.go`. `Store.Migr
 
 ## File index
 
-There are currently 77 SQL files.
+There are currently 78 SQL files.
 
 | SQL file | Schema change |
 |---|---|
@@ -87,6 +87,7 @@ There are currently 77 SQL files.
 | [0073_member_join_provenance.sql](0073_member_join_provenance.sql) | Link notes and member admission provenance without invented history |
 | [0074_node_unavailable_attempts.sql](0074_node_unavailable_attempts.sql) | Non-negative Node-unavailable attempt count on operations, defaulting to 0 |
 | [0075_scheduled_task_live_name.sql](0075_scheduled_task_live_name.sql) | Scheduled task names unique among live definitions only; deleting frees the name |
+| [0076_controller_lease_instance.sql](0076_controller_lease_instance.sql) | Global lease bound to the Controller process instance |
 
 0050 copies no personal connection or key and backfills no historical run. Clearing configuration retains its revision; run options are stored separately from shared run input.
 
@@ -101,6 +102,8 @@ There are currently 77 SQL files.
 0074 adds `node_unavailable_attempts` to `operations` (bigint, NOT NULL, default 0), with `CHECK (node_unavailable_attempts >= 0)` rejecting negative values. Existing operations start at 0; historical attempts are not backfilled, and existing executions retain their Node ownership and results. `ADD COLUMN IF NOT EXISTS` makes the SQL re-applicable. Upgrade, repeated application, legacy execution preservation and negative-value rejection are covered by `TestOperationWaitMigrationPreservesLegacyExecutionAndDefaults` in [operation_wait_migration_test.go](../operation_wait_migration_test.go).
 
 0075 replaces the `UNIQUE(tenant_id, issue_id, creator_user_id, name)` from 0061 with the partial unique index `scheduled_tasks_live_name_uniq` (`WHERE deleted_at IS NULL`): once a scheduled task is deleted, its creator may reuse the name on the same issue, matching how archiving a workflow frees its name. Existing data already satisfies the stricter old constraint, so building the index cannot fail; tombstones and existing rows are not rewritten. Upgrade, replay and the tombstone releasing its name are covered by `TestMigration0075ScheduledTaskLiveNameUpgradeAndReplay`.
+
+0076 adds `instance_id` (text, NOT NULL, default empty string) to `controller_leases`, binding the global lease to a Controller process instance rather than only its `ControllerId`; existing lease rows keep the empty instance and stay renewable without being rewritten. Fresh databases, upgrades, repeated application and the column constraint are covered by `TestMigration0076ControllerLeaseInstanceFreshUpgradeAndReplay`.
 
 - Never edit or rename applied SQL; corrections use new forward migrations. Repeated application skips applied files with matching checksums.
 - `CheckSchema` only reads and rejects missing migrations, checksum mismatches and unknown database versions. Production services do not run DDL; operators migrate through [cloudctl](../../../cmd/cloudctl/README.en.md).
