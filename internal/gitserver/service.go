@@ -61,6 +61,7 @@ type Service struct {
 	options  Options
 	repos    *repositories
 	pushes   *pushes
+	bodies   *bufferedRequestBodies
 	runtime  string
 	hooks    string
 	listener net.Listener
@@ -116,8 +117,14 @@ func New(input *Options) (*Service, error) {
 		_ = os.RemoveAll(runtime)
 		return nil, errors.New("git server hook channel unavailable")
 	}
+	bodies, err := newBufferedRequestBodies(runtime)
+	if err != nil {
+		_ = listener.Close()
+		_ = os.RemoveAll(runtime)
+		return nil, errors.New("git server request body directory unavailable")
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Service{options: o, repos: &repositories{root: o.RepositoryRoot, git: o.GitProgram}, pushes: &pushes{active: map[string]push{}}, runtime: runtime, hooks: hooks, listener: listener, cancel: cancel}
+	s := &Service{options: o, repos: &repositories{root: o.RepositoryRoot, git: o.GitProgram}, pushes: &pushes{active: map[string]push{}}, bodies: bodies, runtime: runtime, hooks: hooks, listener: listener, cancel: cancel}
 	s.done.Add(1)
 	go func() {
 		defer s.done.Done()
@@ -254,6 +261,30 @@ func (s *Service) serveRepository(w http.ResponseWriter, r *http.Request, on lis
 	backend := &cgi.Handler{Path: s.options.GitProgram, Args: []string{"http-backend"}, Root: "/", Env: env, Stderr: io.Discard, Logger: log.New(io.Discard, "", 0)}
 	forwarded := r.Clone(r.Context())
 	forwarded.URL.Path, forwarded.URL.RawPath = request.relativePath()+suffix(request.endpoint), ""
+	// One record per request that carries a body: which protocol it arrived on and whether the
+	// body was chunked. A push that stalls in the field leaves this behind, which is what tells a
+	// later diagnosis which path it took.
+	if request.endpoint.streamsBody() {
+		s.options.Logger.Info("git repository request",
+			zap.String("endpoint", strings.TrimPrefix(suffix(request.endpoint), "/")),
+			zap.String("proto", r.Proto),
+			zap.Int64("contentLength", r.ContentLength),
+			zap.Bool("chunked", chunkedBody(r)))
+	}
+	// net/http/cgi refuses an HTTP/1.1 chunked request body with 400, and Git sends a body above
+	// http.postBuffer (1 MiB by default) that way. Buffer it to a private file so http-backend
+	// gets a known CONTENT_LENGTH. A body without a declared length on any other protocol (HTTP/2)
+	// streams through unchanged: CGI hands it to http-backend on stdin, which already works.
+	if request.endpoint.streamsBody() && chunkedBody(r) {
+		body, ok := s.bodies.buffer(w, forwarded)
+		if !ok {
+			return
+		}
+		defer body.release()
+		forwarded.Body = body.file
+		forwarded.ContentLength = body.size
+		forwarded.TransferEncoding = nil
+	}
 	backend.ServeHTTP(w, forwarded)
 }
 
